@@ -104,6 +104,7 @@ Images are built for `linux/amd64` and `linux/arm64`.
 | `TELEGRAM_BOT_TOKEN` | | Telegram bot token (or set it in the admin panel) |
 | `PUSHOVER_TOKEN` | | Pushover application token (or set it in the admin panel) |
 | `WEBHOOK_URL` | | Webhook URL for alerts (or set it in the admin panel) |
+| `NTFY_URL`, `NTFY_TOKEN` | | ntfy topic URL and access token for alerts (or set them in the admin panel) |
 | `LETTERMINT_TOKEN` | | Lettermint API token for alert emails (or set it in the admin panel) |
 
 Everything else (measurement interval, probes, alerts, users) is set in the admin panel.

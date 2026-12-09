@@ -2,6 +2,22 @@
 
 All notable changes to PingScope, newest first. Versions are numbered 0.010, 0.011, 0.012 and so on. A release is a Git tag (`v0.011`) and a Docker image tag (`joebafra/pingscope:0.011`); `latest` always follows the `main` branch. The commit after the date is the one shown next to the version in the dashboard footer and under *Admin → Settings → Status*.
 
+## 0.028 — 2026-12-09
+
+### Added
+
+- **ntfy** as a notification channel next to Telegram, Pushover, email and webhooks: an *ntfy topic URL* (ntfy.sh or your own server) and, for a protected topic, an access token, with a switch per group. A new outage arrives with high priority, packet loss with normal priority, resolved-only messages quietly. `NTFY_URL` and `NTFY_TOKEN` work too.
+- **Alert history:** for logged-in users, targets with *No alerts for this target* are marked and can be hidden (*Hide targets without alerts*).
+
+### Changed
+
+- The **"Since your last visit"** note leaves out targets with *No alerts for this target*.
+- Labels like "Same as Settings: spread over the round (random offset)" instead of nested parentheses.
+
+### Fixed
+
+- **"1 alert(s) not sent to Telegram: no Telegram chat ID"** also appeared when alerts did go to the Telegram chats of their group or target and only *Settings → Telegram chat IDs* was empty. It now only appears for alerts that reached no Telegram chat at all, and *Admin → Alerts* says Telegram is ready for the chats of groups and targets.
+
 ## 0.027 — 2026-12-09 · [0eb6696](https://github.com/joebafra/PingScope/commit/0eb6696)
 
 ### Added

@@ -178,6 +178,42 @@ def send_webhook(s, payload):
         raise RuntimeError(f"webhook not reachable ({getattr(e, 'reason', e)})")
 
 
+def nt_url(s):
+    return os.environ.get("NTFY_URL", "").strip() or str(s.get("ntfy_url") or "").strip()
+
+
+def nt_token(s):
+    return os.environ.get("NTFY_TOKEN", "").strip() or str(s.get("ntfy_token") or "").strip()
+
+
+def ntfy_ready(s):
+    """None when ntfy messages can be sent, otherwise the reason they can't."""
+    url = nt_url(s)
+    if not url:
+        return "no ntfy topic URL"
+    if not re.match(r"https?://[^/\s]+/.*[^/\s]$", url):
+        return "the ntfy topic URL must look like https://ntfy.sh/your-topic"
+    return None
+
+
+def send_ntfy(s, msg):
+    """Publish as JSON to the server (https://ntfy.sh/your-topic → POST https://ntfy.sh/ with "topic"), so titles and
+    names with accents arrive intact."""
+    base, _, topic = nt_url(s).rstrip("/").rpartition("/")
+    headers = {"Content-Type": "application/json", "User-Agent": "PingScope"}
+    if nt_token(s):
+        headers["Authorization"] = f"Bearer {nt_token(s)}"
+    req = urllib.request.Request(base + "/", data=json.dumps({"topic": topic, **msg}).encode(), method="POST",
+                                 headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            r.read(1000)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"ntfy answered HTTP {e.code}" + (" (access token missing or wrong)" if e.code in (401, 403) else ""))
+    except (urllib.error.URLError, OSError) as e:
+        raise RuntimeError(f"ntfy not reachable ({getattr(e, 'reason', e)})")
+
+
 def po_token(s):
     return os.environ.get("PUSHOVER_TOKEN", "").strip() or s.get("pushover_token", "")
 
@@ -427,7 +463,7 @@ class Alerter:
         ev, a, x, cfg = e
         if not cfg.get("on") or (ev != "start" and not a.get("emailed")):
             return False
-        return bool(cfg.get("email") or cfg.get("telegram") or cfg.get("pushover") or cfg.get("webhook")
+        return bool(cfg.get("email") or cfg.get("telegram") or cfg.get("pushover") or cfg.get("webhook") or cfg.get("ntfy")
                     or target_chats(x.target, cfg))
 
     def _check_dns(self, ts, x, cfg, need, s, events):
@@ -467,15 +503,27 @@ class Alerter:
         tg_used = bool(tg_token(s) or chat_list(s.get("telegram_chat_ids")))
         po_used = bool(po_token(s) or po_users(s))
         wh_used = bool(wh_url(s))
+        nt_used = bool(nt_url(s))
         mail = [e for e in events if e[3].get("email")] if mail_used else []
         tg = [e for e in events if e[3].get("telegram")] if tg_used else []
         po = [e for e in events if e[3].get("pushover")] if po_used else []
         wh = [e for e in events if e[3].get("webhook")] if wh_used else []
+        nt = [e for e in events if e[3].get("ntfy")] if nt_used else []
         unsent = [e for e in events if (e[3].get("email") or e[3].get("telegram") or e[3].get("pushover"))
-                  and e not in mail and e not in tg and e not in po and e not in wh]
-        if unsent and not mail and not tg and not po and not wh:
-            errors.append(f"{len(unsent)} alert(s) not sent: set up Telegram, Pushover, email or a webhook in "
+                  and e not in mail and e not in tg and e not in po and e not in wh and e not in nt]
+        if unsent and not mail and not tg and not po and not wh and not nt:
+            errors.append(f"{len(unsent)} alert(s) not sent: set up Telegram, Pushover, ntfy, email or a webhook in "
                           "Settings → Notifications")
+        if nt:
+            why = ntfy_ready(s)
+            if why:
+                errors.append(f"{len(nt)} alert(s) not sent to ntfy: {why}")
+            else:
+                try:
+                    await asyncio.to_thread(send_ntfy, s, self.compose_ntfy(ts, nt, s))
+                    sent_any = True
+                except RuntimeError as e:
+                    errors.append(f"ntfy alert failed at {when}: {e}")
         if wh:
             why = webhook_ready(s)
             if why:
@@ -512,7 +560,14 @@ class Alerter:
                     errors.append(f"Alert email failed at {when}: {e}")
         if tg:
             why = telegram_ready(s)
-            if why:
+            if why == "no Telegram chat ID":
+                # No chat for all alerts. Only a problem for alerts that don't go to a chat of their group or target.
+                lost = [e for e in tg if not target_chats(e[2].target, e[3])]
+                if lost:
+                    errors.append(f"{len(lost)} alert(s) not sent to Telegram: no chat for all alerts (Settings → "
+                                  "Telegram chat IDs, or a contact with \"Gets all alerts\") and no chat on their group "
+                                  "or target")
+            elif why:
                 errors.append(f"{len(tg)} alert(s) not sent to Telegram: {why}")
             else:
                 msg = self.compose_telegram(ts, tg, s)
@@ -566,6 +621,12 @@ class Alerter:
                     errors += failed
                 except RuntimeError as e:
                     errors.append(str(e))
+            if ntfy_ready(s) is None:
+                try:
+                    await asyncio.to_thread(send_ntfy, s, self.compose_ntfy(ts, ev, s, test=True))
+                    sent.append("ntfy")
+                except RuntimeError as e:
+                    errors.append(str(e))
             if webhook_ready(s) is None:
                 try:
                     await asyncio.to_thread(send_webhook, s, self.compose_webhook(ts, ev, s, test=True))
@@ -590,8 +651,8 @@ class Alerter:
             except RuntimeError as e:
                 errors.append(str(e))
         if not sent and not errors:
-            errors.append("Nothing to send to: set up Telegram (bot token + chat ID), Pushover, email or a webhook "
-                          "in Settings → Notifications")
+            errors.append("Nothing to send to: set up Telegram (bot token + chat ID), Pushover, ntfy, email or a "
+                          "webhook in Settings → Notifications")
         return {"sent": sent, "errors": errors}
 
     def _rows(self, ts, events):
@@ -690,6 +751,26 @@ class Alerter:
                 "events": [{"status": status[r["ev"]], "label": r["status"], "target": r["name"], "group": r["group"],
                             "family": r["fam"], "address": r["addr"], "message": r["what"], "link": r["link"] or None}
                            for r in rows]}
+
+    def compose_ntfy(self, ts, events, s, test=False):
+        """ntfy message (JSON publish): a new outage with high priority, resolved-only messages quietly, like Pushover."""
+        rows = self._rows(ts, events)
+        title = ("[TEST] " if test else "") + self.compose(ts, events, s)[0]
+        lines = [f"{r['status']}: {r['name']} ({r['fam']}) — {r['what']}" for r in rows[:MAX_LINES]]
+        if len(rows) > MAX_LINES:
+            lines.append(f"… and {len(rows) - MAX_LINES} more.")
+        text = ("TEST — this is not a real alert.\n" if test else "") + "\n".join(lines)
+        if len(text) > 3800:  # ntfy turns longer messages into an attachment
+            text = text[:3790].rsplit("\n", 1)[0] + "\n…"
+        evs = {e[0] for e in events}
+        down = any(e[0] == "down" or (e[0] == "start" and e[1]["kind"] == "down") for e in events)
+        quiet = evs == {"resolved"}
+        msg = {"title": title, "message": text, "priority": 2 if quiet else 4 if down else 3,
+               "tags": ["test_tube"] if test else ["white_check_mark"] if quiet else ["rotating_light" if down else "warning"]}
+        link = base_url() or next((r["link"] for r in rows if r["link"]), "")
+        if link:
+            msg["click"] = link
+        return msg
 
     def compose_pushover(self, ts, events, s):
         """(title, HTML message, priority) for Pushover: the Telegram text without its header line; resolved-only

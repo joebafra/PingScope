@@ -340,7 +340,8 @@ def apply(store, tree, mode="merge", refs=None):
                 try:
                     store.set_alerts(gid, g["alert_mode"], g.get("alert_loss"), g.get("alert_down", True),
                                      g.get("alert_email", True), g.get("alert_telegram", True),
-                                     g.get("alert_rounds"), g.get("alert_pushover", True), g.get("alert_webhook", True))
+                                     g.get("alert_rounds"), g.get("alert_pushover", True), g.get("alert_webhook", True),
+                                     g.get("alert_ntfy", True))
                 except ValueError:
                     pass
             existing_groups.append({"id": gid, "parent_id": parent_id, "name": name})
@@ -384,6 +385,7 @@ def export(store, include_settings=True, refs=False):
                 "alert_down": bool(g.get("alert_down", True)), "alert_email": bool(g.get("alert_email", True)),
                 "alert_telegram": bool(g.get("alert_telegram", True)), "alert_rounds": g.get("alert_rounds"),
                 "alert_pushover": bool(g.get("alert_pushover", True)), "alert_webhook": bool(g.get("alert_webhook", True)),
+                "alert_ntfy": bool(g.get("alert_ntfy", True)),
                 "alert_chat_ids": g.get("alert_chat_ids", ""),
                 "targets": [{**{k: t[k] for k in keep}, **({"ref": t["id"]} if refs else {})}
                             for t in targets if t["group_id"] == g["id"]],

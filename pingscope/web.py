@@ -369,9 +369,12 @@ def history(request: Request, days: int = Query(7, ge=1, le=90), _=Depends(can_v
     for a in store.alerts_since(int(time.time()) - days * 86400):
         t = visible.get(a["target_id"])
         if t:
-            rows.append({"id": a["id"], "target_id": t["id"], "name": t["name"], "group": path(t["group_id"]),
-                         "group_id": t["group_id"], "family": a["family"], "kind": a["kind"], "started": a["started"],
-                         "ended": a["ended"], "peak_loss": a["peak_loss"], "last_loss": a["last_loss"]})
+            row = {"id": a["id"], "target_id": t["id"], "name": t["name"], "group": path(t["group_id"]),
+                   "group_id": t["group_id"], "family": a["family"], "kind": a["kind"], "started": a["started"],
+                   "ended": a["ended"], "peak_loss": a["peak_loss"], "last_loss": a["last_loss"]}
+            if logged_in:  # "No alerts for this target": recorded, but hidden from the visit note and filterable
+                row["skip"] = bool(t["alert_skip"])
+            rows.append(row)
     return {"alerts": rows, "now": int(time.time()), "days": days}
 
 
@@ -512,7 +515,7 @@ def create_group(body: dict = Body(...)):
             store.set_alerts(gid, body["alert_mode"], body.get("alert_loss"), bool(body.get("alert_down", True)),
                              bool(body.get("alert_email", True)), bool(body.get("alert_telegram", True)),
                              body.get("alert_rounds"), bool(body.get("alert_pushover", True)),
-                             bool(body.get("alert_webhook", True)))
+                             bool(body.get("alert_webhook", True)), bool(body.get("alert_ntfy", True)))
     except ValueError as e:
         raise _bad(e)
     return {"id": gid}
@@ -536,7 +539,7 @@ def update_group(gid: int, body: dict = Body(...)):
             store.set_alerts(gid, body["alert_mode"], body.get("alert_loss"), bool(body.get("alert_down", True)),
                              bool(body.get("alert_email", True)), bool(body.get("alert_telegram", True)),
                              body.get("alert_rounds"), bool(body.get("alert_pushover", True)),
-                             bool(body.get("alert_webhook", True)))
+                             bool(body.get("alert_webhook", True)), bool(body.get("alert_ntfy", True)))
     except KeyError:
         raise HTTPException(404, "Group not found")
     except ValueError as e:
@@ -919,6 +922,7 @@ def alert_list():
     return {"alerts": rows, "now": int(time.time()), "email_problem": alerts_mod.email_ready(s),
             "telegram_problem": alerts_mod.telegram_ready(alerts_mod.with_contacts(s, store)),
             "pushover_problem": alerts_mod.pushover_ready(s), "webhook_problem": alerts_mod.webhook_ready(s),
+            "ntfy_problem": alerts_mod.ntfy_ready(s),
             "target_chats": sum(1 for t in targets.values() if t.get("alert_chat_ids")),
             "group_chats": sum(1 for g in groups.values() if g.get("alert_chat_ids")),
             "last_error": collector.alerter.last_error, "last_sent": collector.alerter.last_sent,

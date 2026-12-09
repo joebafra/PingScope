@@ -137,7 +137,7 @@ It is a single small Python service with a SQLite database. Install it on a Linu
 ### Alerts: Telegram, Pushover and email
 
 - Notifications are set **per group** (subgroups can follow their parent): alert at a **packet-loss threshold** (for example 10% or more), when a target is **down** (no replies at all), or both. Hostname targets also get a **DNS alert** when their lookup fails for *N* rounds (see *DNS problems* under [Measurements](#measurements)), and a message when DNS works again.
-- Delivery by **Telegram** (your own bot), **[Pushover](https://pushover.net)**, **email** via [Lettermint](https://lettermint.co) and/or a **webhook** (generic JSON, or ready for Slack, Mattermost, Google Chat and Discord). Each can be switched on per group.
+- Delivery by **Telegram** (your own bot), **[Pushover](https://pushover.net)**, **email** via [Lettermint](https://lettermint.co), **[ntfy](https://ntfy.sh)** and/or a **webhook** (generic JSON, or ready for Slack, Mattermost, Google Chat and Discord). Each can be switched on per group.
 - **No alert storms:** a problem must last *N* rounds in a row before an alert starts (default 3), and *N* good rounds before it counts as resolved. *N* can be set per group and overridden per target (1 for a critical link, 5 for a flaky one).
 - Everything that starts, gets worse or ends in the **same round goes out in one message**, so a large outage sends one message instead of hundreds. A host that is measured twice (for example a ping target and a DNS target for the same name server, or the same host in two groups) gets **one line** with the worst state and both measurements.
 - Optional **"resolved"** messages and **reminders** every *X* hours while a problem lasts.
@@ -209,7 +209,7 @@ The installer asks for your hostname, email and port (8080, or another one if th
 
 - Full guide, including installing without Docker and using another reverse proxy: **[docs/INSTALL.md](docs/INSTALL.md)**
 - HTTPS details and changing the hostname: **[HTTPS / SSL](docs/INSTALL.md#4-https--ssl-certificate-lets-encrypt)**
-- Telegram, Pushover, email and webhooks: **[Notifications](docs/INSTALL.md#4a-notifications-telegram-pushover-email-and-webhooks)**
+- Telegram, Pushover, ntfy, email and webhooks: **[Notifications](docs/INSTALL.md#4a-notifications-telegram-pushover-ntfy-email-and-webhooks)**
 - Updates, backups and useful commands: **[section 5](docs/INSTALL.md#5-updating-backups-and-useful-commands)**
 
 ### Docker image
@@ -324,6 +324,8 @@ Everything about what and how PingScope measures is set in **Admin → Settings*
 | Telegram chat IDs | | | Default chats for all alerts, comma-separated. Use *Admin → Alerts → Find chat IDs*. |
 | Pushover application token | | | From pushover.net → *Create an Application/API Token*. Stored on the server and never shown again. `PUSHOVER_TOKEN` takes priority. |
 | Pushover user or group keys | | | Where Pushover alerts go, comma-separated. |
+| ntfy topic URL | | | Alerts go to this ntfy topic, e.g. `https://ntfy.sh/your-topic` or your own server. Stored on the server and never shown again. `NTFY_URL` takes priority. |
+| ntfy access token | | | Only for a protected topic (`tk_…`). `NTFY_TOKEN` takes priority. |
 | Webhook URL | | | Alerts are POSTed here. Stored on the server and never shown again; *Remove* clears it. `WEBHOOK_URL` takes priority. |
 | Webhook format | JSON | | *JSON* (all fields, for scripts, Home Assistant, n8n), *Slack* (`text`, also Mattermost, Rocket.Chat, Google Chat) or *Discord* (`content`). |
 | History: record packet loss from | 10% | 0–100 | Groups without notifications still get their problems in the history: outages, and loss from this percentage. 0 = outages only. |
@@ -350,6 +352,7 @@ Per **group** you set notifications (on / off / same as the parent group), the l
 | `TELEGRAM_BOT_TOKEN` | | Telegram bot token, instead of entering it in the admin panel. |
 | `PUSHOVER_TOKEN` | | Pushover application token, instead of entering it in the admin panel. |
 | `WEBHOOK_URL` | | Webhook URL for alerts, instead of entering it in the admin panel. |
+| `NTFY_URL`, `NTFY_TOKEN` | | ntfy topic URL and access token for alerts, instead of entering them in the admin panel. |
 | `LETTERMINT_TOKEN` | | Lettermint API token, instead of entering it in the admin panel. |
 
 For `deploy.sh` (set them in the systemd service): `PINGSCOPE_BRANCH` (branch to deploy, default `main`), `PINGSCOPE_KEEP_BACKUPS` (default 5) and `PINGSCOPE_HEALTH_TIMEOUT` (seconds, default 120).

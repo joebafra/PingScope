@@ -237,15 +237,22 @@ async function viewHistory(){
   if (!$('#hbody')){
     main.innerHTML = `<h1>Alert history</h1>
       <div class="muted">Packet loss, outages and DNS problems, also in groups without notifications.</div>
-      <div class="toolbar" style="margin-top:14px"><div class="seg" id="hdays">${[[1, '24 hours'], [7, '7 days'], [30, '30 days'], [90, '90 days']].map(([v, l]) => `<button data-v="${v}">${l}</button>`).join('')}</div><span class="muted small" id="hcount"></span></div>
+      <div class="toolbar" style="margin-top:14px"><div class="seg" id="hdays">${[[1, '24 hours'], [7, '7 days'], [30, '30 days'], [90, '90 days']].map(([v, l]) => `<button data-v="${v}">${l}</button>`).join('')}</div>
+      <label class="check small hidden" id="hskipwrap" style="margin:0"><input type="checkbox" id="hskip"> Hide targets without alerts</label><span class="muted small" id="hcount"></span></div>
       <div class="tiles" id="htiles"></div><div id="hbody"><div class="empty">Loading…</div></div>`;
     seg('#hdays', () => String(store.get('ps_hdays', 7)), v => { store.set('ps_hdays', +v); viewHistory(); });
+    $('#hskip').checked = store.get('ps_hskip', false);
+    $('#hskip').onchange = e => { store.set('ps_hskip', e.target.checked); viewHistory(); };
   }
   let r;
   try { r = await api(`api/history?days=${days}`); } catch(e){ $('#hbody').innerHTML = `<div class="empty">Could not load: ${esc(e.message)}</div>`; return; }
   if (currentRoute().view !== 'history' || seq !== histSeq || !$('#hbody')) return;
   const q = S.q.toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = r.alerts.filter(a => q.every(w => `${a.name} ${a.group}`.toLowerCase().includes(w)));
+  // logged in: targets with "No alerts for this target" are marked and can be hidden
+  const skipped = r.alerts.filter(a => a.skip).length, hideSkip = skipped && $('#hskip').checked;
+  $('#hskipwrap').classList.toggle('hidden', !skipped);
+  $('#hskipwrap').lastChild.textContent = ` Hide targets without alerts (${skipped})`;
+  const rows = r.alerts.filter(a => !(hideSkip && a.skip) && q.every(w => `${a.name} ${a.group}`.toLowerCase().includes(w)));
   const open = rows.filter(a => !a.ended), done = rows.filter(a => a.ended);
   const dur = done.reduce((n, a) => n + (a.ended - a.started), 0);
   $('#htiles').innerHTML =
@@ -257,7 +264,7 @@ async function viewHistory(){
   const kind = a => a.kind === 'down' ? 'down' : a.kind === 'dns' ? 'DNS' : 'packet loss';
   const row = a => `<tr>
       <td><span class="hkind ${a.ended ? 'ok' : a.kind}">${a.ended ? 'resolved' : kind(a)}</span>${a.ended ? `<div class="faint small">was ${kind(a)}</div>` : ''}</td>
-      <td><a href="#/t/${a.target_id}"><b>${esc(a.name)}</b></a> <span class="badge">IPv${a.family}</span><div class="muted small">${esc(a.group)}</div></td>
+      <td><a href="#/t/${a.target_id}"><b>${esc(a.name)}</b></a> <span class="badge">IPv${a.family}</span>${a.skip ? ' ' + PS.icon('bell-off', 'No alerts for this target', '(no alerts)') : ''}<div class="muted small">${esc(a.group)}</div></td>
       <td class="small" style="white-space:nowrap">${a.ended && dayLabel(a.started) !== dayLabel(a.ended) ? fmtShort(a.started) : hhmm(a.started)} → ${a.ended ? (dayLabel(a.started) !== dayLabel(a.ended) ? fmtShort(a.ended) : hhmm(a.ended)) : '<b>now</b>'}<div class="muted">${fmtDur((a.ended || r.now) - a.started)}</div></td>
       <td class="small">${a.kind === 'dns' ? '<span class="muted">lookup failed</span>' : `worst ${a.peak_loss == null ? '–' : a.peak_loss.toFixed(0) + '%'}${!a.ended && a.last_loss != null ? `<div class="muted">now ${a.last_loss.toFixed(0)}%</div>` : ''}`}</td></tr>`;
   const table = list => `<div class="tblwrap"><table class="tbl htbl"><thead><tr><th>Status</th><th>Target</th><th>Time</th><th>Loss</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>`;
@@ -266,7 +273,7 @@ async function viewHistory(){
   for (const a of done){ const k = dayLabel(a.started); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(a); }
   for (const [k, list] of byDay) html += `<h3>${esc(k)} <span class="muted small" style="text-transform:none;letter-spacing:0">· ${list.length} alert${list.length === 1 ? '' : 's'}</span></h3>${table(list)}`;
   $('#hbody').innerHTML = html || `<div class="empty">${S.q ? 'No alerts match your search.' : 'No alerts in this period.'}</div>`;
-  $('#hcount').textContent = S.q ? `${rows.length} of ${r.alerts.length} alerts` : '';
+  $('#hcount').textContent = S.q || hideSkip ? `${rows.length} of ${r.alerts.length} alerts` : '';
 }
 function viewGroup(gid){
   const g = S.groups.get(gid);
@@ -532,7 +539,7 @@ async function sinceLastVisit(d){
   if (!d.logged_in || !prev || d.now - prev < 900) return;
   try {
     const r = await api(`api/history?days=${Math.min(90, Math.ceil((d.now - prev) / 86400) + 1)}`);
-    const list = r.alerts.filter(a => a.started >= prev || (a.ended && a.ended >= prev) || !a.ended);
+    const list = r.alerts.filter(a => !a.skip && (a.started >= prev || (a.ended && a.ended >= prev) || !a.ended));
     if (!list.length) return;
     const open = list.filter(a => !a.ended).length;
     const box = document.createElement('div'); box.className = 'visitnote';

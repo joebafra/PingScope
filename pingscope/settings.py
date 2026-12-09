@@ -100,6 +100,13 @@ SCHEMA = {
     "pushover_users": ("", str, "Notifications", "Pushover user or group keys",
                        "Where Pushover alerts go: one or more user or group keys from pushover.net, separated by commas.",
                        None, None),
+    "ntfy_url": ("", "secret", "Notifications", "ntfy topic URL",
+                 "Alerts are also sent to this ntfy topic, for groups with ntfy on: for example https://ntfy.sh/your-topic "
+                 "or a topic on your own ntfy server. On the public ntfy.sh the topic name works like a password, so it is "
+                 "stored on the server and never shown again; leave empty to keep it. NTFY_URL takes priority.", None, None),
+    "ntfy_token": ("", "secret", "Notifications", "ntfy access token",
+                   "Only for a protected topic: an access token (tk_…) from your ntfy account or server. NTFY_TOKEN takes "
+                   "priority.", None, None),
     "webhook_url": ("", "secret", "Notifications", "Webhook URL",
                     "Alerts are also sent as an HTTP POST to this URL, for groups with webhooks on. Stored on the server "
                     "and never shown again; leave empty to keep it. The WEBHOOK_URL environment variable, if set, takes "
@@ -130,7 +137,8 @@ SCHEMA = {
 SECRETS = {k for k, v in SCHEMA.items() if v[1] == "secret"}
 # environment variables that override a secret setting
 SECRET_ENV = {"lettermint_token": "LETTERMINT_TOKEN", "telegram_bot_token": "TELEGRAM_BOT_TOKEN",
-              "pushover_token": "PUSHOVER_TOKEN", "webhook_url": "WEBHOOK_URL"}
+              "pushover_token": "PUSHOVER_TOKEN", "webhook_url": "WEBHOOK_URL",
+              "ntfy_url": "NTFY_URL", "ntfy_token": "NTFY_TOKEN"}
 
 DEFAULTS = {k: v[0] for k, v in SCHEMA.items()}
 

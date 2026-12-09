@@ -349,15 +349,15 @@ function openTarget(t, gid){
   for (const k of ['name', 'probe', 'host', 'host_v6', 'families', 'dns_query', 'dns_type', 'note']) tform[k].value = p[k] ?? '';
   tform.port.value = p.port ?? ''; tform.count.value = p.count ?? '';
   for (const k of ['spacing_ms', 'timeout_ms', 'packet_size']) tform[k].value = p[k] ?? '';
-  tform.dns_tries.innerHTML = `<option value="">Setting (${A.data.settings.dns_tries})</option>` + [1, 2, 3].map(n => `<option value="${n}">${n}</option>`).join('');
+  tform.dns_tries.innerHTML = `<option value="">Same as Settings: ${A.data.settings.dns_tries}</option>` + [1, 2, 3].map(n => `<option value="${n}">${n}</option>`).join('');
   tform.dns_tries.value = p.dns_tries ?? '';
   const clients = {builtin: 'Built-in (UDP)', dig: 'dig, like SmokePing'};
-  tform.dns_client.innerHTML = `<option value="">Setting (${clients[A.data.settings.dns_client] || A.data.settings.dns_client})</option>` +
+  tform.dns_client.innerHTML = `<option value="">Same as Settings: ${clients[A.data.settings.dns_client] || A.data.settings.dns_client}</option>` +
     Object.entries(clients).map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   tform.dns_client.value = p.dns_client || '';
   const offOpts = A.data.settings_schema.find(x => x.key === 'start_offset')?.options || [];
   const offLabel = v => (offOpts.find(o => o[0] === v) || [, v])[1];
-  tform.start_offset.innerHTML = `<option value="">Same as Settings (${esc(offLabel(A.data.settings.start_offset).toLowerCase())})</option>` +
+  tform.start_offset.innerHTML = `<option value="">Same as Settings: ${esc(offLabel(A.data.settings.start_offset).toLowerCase())}</option>` +
     offOpts.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('');
   tform.start_offset.value = p.start_offset || '';
   $('#probeOpts').open = ['count', 'spacing_ms', 'timeout_ms', 'packet_size', 'dns_tries', 'dns_client', 'start_offset', 'measure_every'].some(k => p[k] != null && p[k] !== '');
@@ -519,6 +519,7 @@ function openGroup(g, parentId){
   gform.alert_telegram.checked = g ? g.alert_telegram : true;
   gform.alert_pushover.checked = g ? g.alert_pushover : true;
   gform.alert_webhook.checked = g ? g.alert_webhook : true;
+  gform.alert_ntfy.checked = g ? g.alert_ntfy : true;
   const parentChats = A.groupMap.get(g ? g.parent_id : parentId)?.alert_effective?.chats || [];
   chatPicker('#gTgPick', gform.alert_chat_ids, g?.alert_chat_ids, parentChats);
   $('#gTgTest').onclick = async () => {
@@ -566,7 +567,7 @@ gform.addEventListener('submit', async e => {
                 sort_mode: gform.sort_mode.value, sort_subgroups: gform.sort_subgroups.checked, hidden: gform.hidden.checked,
                 show_addresses: gform.show_addresses.checked, measure_every: gform.measure_every.value,
                 alert_mode: gform.alert_mode.value, alert_loss: gform.alert_loss.value, alert_down: gform.alert_down.checked,
-                alert_email: gform.alert_email.checked, alert_telegram: gform.alert_telegram.checked, alert_pushover: gform.alert_pushover.checked, alert_webhook: gform.alert_webhook.checked, alert_rounds: gform.alert_rounds.value,
+                alert_email: gform.alert_email.checked, alert_telegram: gform.alert_telegram.checked, alert_pushover: gform.alert_pushover.checked, alert_webhook: gform.alert_webhook.checked, alert_ntfy: gform.alert_ntfy.checked, alert_rounds: gform.alert_rounds.value,
                 alert_chat_ids: pickedChats('#gTgPick', gform.alert_chat_ids)};
   try {
     if (gEditing) await api(`api/admin/groups/${gEditing.id}`, {method: 'PUT', body});
@@ -910,7 +911,7 @@ function alertSummary(g, plain){
   const parts = [];
   if (e.loss) parts.push(`loss ≥ ${e.loss}%`);
   if (e.down) parts.push('down');
-  const ch = [e.telegram && 'Telegram', e.pushover && 'Pushover', e.email && 'email', e.webhook && 'webhook'].filter(Boolean);
+  const ch = [e.telegram && 'Telegram', e.pushover && 'Pushover', e.email && 'email', e.ntfy && 'ntfy', e.webhook && 'webhook'].filter(Boolean);
   return `${plain ? '' : PS.icon('bell') + ' '}alerts on ${parts.join(' or ')} after ${e.rounds || A.data.settings.alert_after_rounds} rounds, ${ch.length ? 'via ' + ch.join(' + ') : 'not sent'}`;
 }
 const fmtDur = s => s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : s < 86400 ? `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min` : `${Math.floor(s / 86400)} d ${Math.floor(s % 86400 / 3600)} h`;
@@ -926,8 +927,9 @@ async function viewAlerts(){
   main.innerHTML = `<div style="max-width:1000px">
     <div class="card pad" style="margin-bottom:16px"><h2>Notifications</h2>
       <p class="muted small" style="margin:6px 0 10px">Alerts are set per group: open a group under <a href="#targets">Targets</a> → Edit group → Notifications. ${r.groups_on ? `${r.groups_on} group(s) have notifications on.` : '<b>No group has notifications on yet.</b>'} Telegram and email settings are under <a href="#settings">Settings</a> → Notifications.</p>
-      <div class="small" style="margin:0 0 10px">Telegram: ${r.telegram_problem ? `<span class="muted">not set up (${esc(r.telegram_problem)})</span>` : '<b style="color:var(--ok)">ready</b>'} ·
+      <div class="small" style="margin:0 0 10px">Telegram: ${r.telegram_problem === 'no Telegram chat ID' && (r.target_chats || r.group_chats) ? '<b style="color:var(--ok)">ready</b> <span class="muted">for the chats of groups and targets; no chat gets all alerts</span>' : r.telegram_problem ? `<span class="muted">not set up (${esc(r.telegram_problem)})</span>` : '<b style="color:var(--ok)">ready</b>'} ·
         Pushover: ${r.pushover_problem ? `<span class="muted">not set up (${esc(r.pushover_problem)})</span>` : '<b style="color:var(--ok)">ready</b>'} ·
+        ntfy: ${r.ntfy_problem ? `<span class="muted">not set up (${esc(r.ntfy_problem)})</span>` : '<b style="color:var(--ok)">ready</b>'} ·
         Webhook: ${r.webhook_problem ? `<span class="muted">not set up (${esc(r.webhook_problem)})</span>` : '<b style="color:var(--ok)">ready</b>'} ·
         Email: ${r.email_problem ? `<span class="muted">not set up (${esc(r.email_problem)})</span>` : '<b style="color:var(--ok)">ready</b>'}
         ${r.target_chats || r.group_chats ? ` · own chat IDs on ${[r.group_chats && `${r.group_chats} group(s)`, r.target_chats && `${r.target_chats} target(s)`].filter(Boolean).join(' and ')}` : ''}</div>
