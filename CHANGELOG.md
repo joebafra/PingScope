@@ -2,6 +2,14 @@
 
 All notable changes to PingScope, newest first. Versions are numbered 0.010, 0.011, 0.012 and so on. A release is a Git tag (`v0.011`) and a Docker image tag (`joebafra/pingscope:0.011`); `latest` always follows the `main` branch. The commit after the date is the one shown next to the version in the dashboard footer and under *Admin → Settings → Status*.
 
+## 0.029 — 2026-12-09
+
+### Added
+
+- **DNS over TCP, DoT and DoH.** A DNS target has a *Protocol*: UDP (as before), TCP, DoT (DNS over TLS, port 853) or DoH (DNS over HTTPS, port 443). For DoT you can give the server name on its certificate (for example `dns.quad9.net`), for DoH the URL (for example `https://cloudflare-dns.com/dns-query`); the host remains the address PingScope connects to, so IPv4 and IPv6 are measured side by side as usual. The certificate is always checked. The connection stays open during a round, as browsers and resolvers do, so the response time is that of the query itself; a query without an answer counts as lost and the next one opens a new connection. *DNS attempts per query* applies too. DoH uses HTTP/1.1, without extra packages.
+- *Test now* shows why a DNS server doesn't answer, for example "certificate not valid: Hostname mismatch" or "connection refused".
+- The probe line under the graphs says "over DoT" or "over DoH"; the DoH URL itself isn't shown to visitors (it can contain a private profile ID, as with NextDNS).
+
 ## 0.028 — 2026-12-09 · [3732d0f](https://github.com/joebafra/PingScope/commit/3732d0f)
 
 ### Added

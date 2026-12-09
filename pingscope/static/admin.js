@@ -355,6 +355,8 @@ function openTarget(t, gid){
   tform.dns_client.innerHTML = `<option value="">Same as Settings: ${clients[A.data.settings.dns_client] || A.data.settings.dns_client}</option>` +
     Object.entries(clients).map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   tform.dns_client.value = p.dns_client || '';
+  tform.dns_proto.value = p.dns_proto || '';
+  tform.dns_endpoint.value = p.dns_endpoint || '';
   const offOpts = A.data.settings_schema.find(x => x.key === 'start_offset')?.options || [];
   const offLabel = v => (offOpts.find(o => o[0] === v) || [, v])[1];
   tform.start_offset.innerHTML = `<option value="">Same as Settings: ${esc(offLabel(A.data.settings.start_offset).toLowerCase())}</option>` +
@@ -397,6 +399,19 @@ function everyOptions(sel, inheritText, value){
     .map(n => `<option value="${n}">${n === 1 ? 'Every round' : `Every ${n} rounds`} (${everyLabel(n)})</option>`).join('');
   sel.value = value ?? '';
 }
+// DNS protocol: the DoT server name or DoH URL field, and the default port
+function protoChanged(){
+  const pr = tform.probe.value, proto = tform.dns_proto.value;
+  const enc = pr === 'dns' && (proto === 'dot' || proto === 'doh');
+  $('#endpointField').classList.toggle('hidden', !enc);
+  $('#endpointLabel').textContent = proto === 'doh' ? 'DoH URL' : 'Server name (certificate)';
+  tform.dns_endpoint.placeholder = proto === 'doh' ? 'https://cloudflare-dns.com/dns-query' : 'dns.quad9.net';
+  $('#endpointHelp').textContent = proto === 'doh'
+    ? 'Empty: https://<host>/dns-query. The host above is the address PingScope connects to; the URL gives the name for the certificate and the path. The connection stays open during a round, so the time is that of the query itself.'
+    : 'The name on the server\'s certificate, which is always checked. Empty: the host above. The connection stays open during a round, so the time is that of the query itself.';
+  if (pr === 'dns') tform.port.placeholder = {dot: 853, doh: 443}[proto] || 53;
+}
+tform.dns_proto.onchange = () => { protoChanged(); probeSummary(); };
 function probeChanged(){
   const pr = A.probeMap[tform.probe.value];
   $('#probeHelp').textContent = pr.description;
@@ -412,6 +427,7 @@ function probeChanged(){
   $('#sizeField').classList.toggle('hidden', pr.name !== 'ping');
   $('#triesField').classList.toggle('hidden', pr.name !== 'dns');
   $('#clientField').classList.toggle('hidden', pr.name !== 'dns');
+  protoChanged();
   $('#triesHelp').classList.toggle('hidden', pr.name !== 'dns');
   probeSummary();
 }
@@ -422,7 +438,7 @@ function probeSummary(){
   const off = tform.start_offset.value || st.start_offset;
   const every = +tform.measure_every.value || A.groupMap.get(+tform.group_id.value)?.measure_every_effective || 1;
   $('#probeOptsSum').textContent = `· ${n}${pr === 'ping' ? ` × ${num('packet_size') || st.ping_size} bytes` : ` ${pr === 'dns' ? 'queries' : 'connects'}`}, ` +
-    `${num('spacing_ms') || st.probe_spacing_ms} ms apart, timeout ${num('timeout_ms') || st.timeout_ms} ms${pr === 'dns' && (+num('dns_tries') || st.dns_tries) > 1 ? ` × ${+num('dns_tries') || st.dns_tries} attempts` : ''}${pr === 'dns' && (tform.dns_client.value || st.dns_client) === 'dig' ? ', with dig' : ''}, ${off === 'random' ? 'spread' : 'together'}, every ${everyLabel(every)}`;
+    `${num('spacing_ms') || st.probe_spacing_ms} ms apart, timeout ${num('timeout_ms') || st.timeout_ms} ms${pr === 'dns' && (+num('dns_tries') || st.dns_tries) > 1 ? ` × ${+num('dns_tries') || st.dns_tries} attempts` : ''}${pr === 'dns' && tform.dns_proto.value ? ` over ${{tcp: 'TCP', dot: 'DoT', doh: 'DoH'}[tform.dns_proto.value]}` : ''}${pr === 'dns' && !['dot', 'doh'].includes(tform.dns_proto.value) && (tform.dns_client.value || st.dns_client) === 'dig' ? ', with dig' : ''}, ${off === 'random' ? 'spread' : 'together'}, every ${everyLabel(every)}`;
 }
 tform.probe.onchange = probeChanged;
 $('#probeOpts').addEventListener('input', probeSummary);
@@ -457,7 +473,7 @@ $('#tTest').onclick = async () => {
       const ok = x.sent - x.lost;
       const st = !x.address ? 'down' : ok === 0 ? 'down' : x.lost ? 'loss' : 'ok';
       return `<div><span class="dot ${st}"></span><b>IPv${x.family}</b><span class="mono small">${esc(x.address || '')}</span>` +
-        (x.address ? `<span>${ok}/${x.sent} replies${x.median != null ? ` · median ${fmtMs(x.median)} (min ${fmtMs(x.min)}, max ${fmtMs(x.max)})` : ''}</span>` : `<span class="muted">${esc(x.error || 'not resolved')}</span>`) + '</div>';
+        (x.address ? `<span>${ok}/${x.sent} replies${x.median != null ? ` · median ${fmtMs(x.median)} (min ${fmtMs(x.min)}, max ${fmtMs(x.max)})` : ''}${x.error && !ok ? ` <span style="color:var(--bad)">· ${esc(x.error)}</span>` : ''}</span>` : `<span class="muted">${esc(x.error || 'not resolved')}</span>`) + '</div>';
     }).join('') : '<span class="muted">Nothing to measure: no address for the selected families.</span>';
   } catch(err){ markErrors(tform, err.errors); box.innerHTML = `<span style="color:var(--bad)">${esc(err.message)}</span>`; }
 };

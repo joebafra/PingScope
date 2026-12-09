@@ -331,6 +331,7 @@ def tree(request: Request, _=Depends(can_view)):
         elif t["probe"] == "dns":
             item["tries"] = t["dns_tries"] or s["dns_tries"]  # attempts per query, like dig
             item["client"] = t["dns_client"] or s["dns_client"]  # builtin or dig
+            item["proto"] = t["dns_proto"] or "udp"  # udp, tcp, dot or doh (the DoH URL can be private: not shown)
         if addr:  # the DNS query name is never shown on the dashboard, only in the admin edit form
             item.update(host=t["host"], host_v6=t["host_v6"],
                         port=t["port"] if t["probe"] != "ping" else None)
@@ -650,7 +651,8 @@ async def test_target(body: dict = Body(...)):
                         "sent": 0, "lost": 0, "min": None, "max": None, "median": None})
             continue
         rt = sorted(r.rtts)
-        out.append({"family": x.family, "address": x.address, "error": x.error, "sent": r.sent, "lost": r.lost,
+        why = x.error or (PROBES["dns"].errors.get(x.key) if x.target["probe"] == "dns" and r.lost == r.sent else None)
+        out.append({"family": x.family, "address": x.address, "error": why, "sent": r.sent, "lost": r.lost,
                     "min": rt[0] if rt else None, "max": rt[-1] if rt else None,
                     "median": rt[len(rt) // 2] if rt else None})
     return {"results": out}

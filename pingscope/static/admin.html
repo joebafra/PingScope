@@ -120,6 +120,11 @@ tr.off td{opacity:.5}
     <div class="grid2" id="dnsFields">
       <label class="field" data-f="dns_query"><span>Query name</span><input name="dns_query" placeholder="example.com" spellcheck="false"></label>
       <label class="field" data-f="dns_type"><span>Record type</span><select name="dns_type"></select></label>
+      <label class="field" data-f="dns_proto"><span>Protocol</span><select name="dns_proto">
+        <option value="">UDP (port 53)</option><option value="tcp">TCP (port 53)</option>
+        <option value="dot">DoT: DNS over TLS (port 853)</option><option value="doh">DoH: DNS over HTTPS (port 443)</option></select></label>
+      <label class="field hidden" data-f="dns_endpoint" id="endpointField"><span id="endpointLabel">Server name</span><input name="dns_endpoint" spellcheck="false">
+        <div class="help" id="endpointHelp"></div></label>
     </div>
     <label class="field" data-f="port" id="portField"><span>Port</span><input name="port" type="number" min="1" max="65535" style="width:140px"></label>
     <details class="probeopts" id="probeOpts">

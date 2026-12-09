@@ -5,6 +5,8 @@ import os
 import re
 import shutil
 import socket
+import ssl
+import urllib.parse
 import struct
 import time
 
@@ -68,12 +70,12 @@ async def query_once(address, family, port, qname, qtype, timeout_s, tries=1):
 _QUERY_TIME = re.compile(r"Query time:\s+([0-9.]+)\s+msec")
 
 
-async def dig_once(address, family, port, qname, qtype, timeout_s, tries=1):
+async def dig_once(address, family, port, qname, qtype, timeout_s, tries=1, tcp=False):
     """One query with dig, like SmokePing's DNS probe: the "Query time" dig reports (of the answered attempt; after a
     truncated UDP answer, of the TCP retry), or None without an answer."""
     wait = max(1, math.ceil(timeout_s))  # dig's +time takes whole seconds
     cmd = ["dig", f"-{family}", f"@{address}", "-p", str(port), qname, qtype, f"+tries={max(1, tries)}",
-           f"+time={wait}", "+noall", "+stats"]
+           f"+time={wait}", "+noall", "+stats"] + (["+tcp"] if tcp else [])
     proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), wait * max(1, tries) + 5)
@@ -83,6 +85,118 @@ async def dig_once(address, family, port, qname, qtype, timeout_s, tries=1):
         return None
     m = _QUERY_TIME.search(out.decode(errors="replace"))
     return float(m.group(1)) if m else None
+
+
+PROTOCOLS = ("udp", "tcp", "dot", "doh")
+DEFAULT_PORTS = {"udp": 53, "tcp": 53, "dot": 853, "doh": 443}
+
+
+def _why(e):
+    if isinstance(e, ssl.SSLCertVerificationError):
+        return f"certificate not valid: {e.verify_message}"
+    if isinstance(e, asyncio.TimeoutError):
+        return "no answer within the timeout"
+    if isinstance(e, asyncio.IncompleteReadError):
+        return "the server closed the connection"
+    if isinstance(e, ConnectionRefusedError):
+        return "connection refused (is the port right?)"
+    if isinstance(e, ssl.SSLError):
+        return f"TLS failed: {e.reason or e}"
+    return e.strerror if isinstance(e, OSError) and e.strerror else str(e) or e.__class__.__name__
+
+
+class Conn:
+    """One connection to a DNS server over TCP, DoT (TLS) or DoH (HTTPS, HTTP/1.1), kept open during a round, like
+    browsers and resolvers do: the response time is that of the query itself, not of the connection setup. A query
+    that gets no answer closes the connection; the next query (or attempt) opens a new one."""
+
+    def __init__(self, proto, address, family, port, tls_name, path, host_header, timeout_s):
+        self.proto, self.address, self.family, self.port = proto, address, family, port
+        self.tls_name, self.path, self.host_header, self.timeout_s = tls_name, path, host_header, timeout_s
+        self.reader = self.writer = None
+        self.lock = asyncio.Lock()
+        self.error = None  # why the last query failed
+
+    async def _connect(self):
+        ctx = None
+        if self.proto in ("dot", "doh"):
+            ctx = ssl.create_default_context()  # the server's certificate is always checked
+            if self.proto == "doh":
+                ctx.set_alpn_protocols(["http/1.1"])
+        self.reader, self.writer = await asyncio.wait_for(asyncio.open_connection(
+            self.address, self.port, ssl=ctx, server_hostname=self.tls_name if ctx else None,
+            family=socket.AF_INET if self.family == 4 else socket.AF_INET6), self.timeout_s)
+
+    def close(self):
+        if self.writer:
+            self.writer.close()
+        self.reader = self.writer = None
+
+    async def query(self, qname, qtype, tries=1):
+        for _ in range(max(1, tries)):
+            async with self.lock:  # one query at a time on this connection
+                try:
+                    if self.writer is None:
+                        await self._connect()
+                    qid, packet = build_query(qname, qtype)
+                    t0 = time.perf_counter()
+                    await asyncio.wait_for(self._exchange(qid, packet), self.timeout_s)
+                    self.error = None
+                    return (time.perf_counter() - t0) * 1000
+                except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ssl.SSLError, ValueError) as e:
+                    self.error = _why(e)
+                    self.close()
+        return None
+
+    async def _exchange(self, qid, packet):
+        if self.proto == "doh":
+            return await self._doh(packet)
+        self.writer.write(len(packet).to_bytes(2, "big") + packet)  # DNS over TCP and DoT: length-prefixed
+        await self.writer.drain()
+        while True:
+            n = int.from_bytes(await self.reader.readexactly(2), "big")
+            msg = await self.reader.readexactly(n)
+            if len(msg) >= 12 and int.from_bytes(msg[:2], "big") == qid and msg[2] & 0x80:
+                return
+
+    async def _doh(self, packet):
+        head = (f"POST {self.path} HTTP/1.1\r\nHost: {self.host_header}\r\nUser-Agent: PingScope\r\n"
+                f"Content-Type: application/dns-message\r\nAccept: application/dns-message\r\n"
+                f"Content-Length: {len(packet)}\r\n\r\n")
+        self.writer.write(head.encode() + packet)
+        await self.writer.drain()
+        status = (await self.reader.readuntil(b"\r\n")).decode("latin-1").split()
+        headers = {}
+        while (line := await self.reader.readuntil(b"\r\n")) != b"\r\n":
+            k, _, v = line.decode("latin-1").partition(":")
+            headers[k.strip().lower()] = v.strip().lower()
+        if "chunked" in headers.get("transfer-encoding", ""):
+            body = b""
+            while (size := int((await self.reader.readuntil(b"\r\n")).split(b";")[0], 16)):
+                body += await self.reader.readexactly(size)
+                await self.reader.readexactly(2)
+            await self.reader.readuntil(b"\r\n")
+        else:
+            body = await self.reader.readexactly(int(headers.get("content-length", "0")))
+        if headers.get("connection") == "close":
+            self.close()
+        if len(status) < 2 or status[1] != "200":
+            raise ValueError(f"the server answered HTTP {status[1] if len(status) > 1 else '?'}")
+        if len(body) < 12 or not body[2] & 0x80:
+            raise ValueError("the answer is not a DNS message")
+
+
+def endpoint(t, address):
+    """(tls_name, path, host_header, port) for a DoT/DoH target. DoH: the URL (default https://<host>/dns-query);
+    DoT: the server name for the certificate (default: the target's host)."""
+    proto, value = t.get("dns_proto") or "udp", (t.get("dns_endpoint") or "").strip()
+    host = t.get("host") or address
+    if proto == "doh":
+        u = urllib.parse.urlsplit(value or f"https://{host}/dns-query")
+        name = u.hostname or host
+        port = t.get("port") or u.port or DEFAULT_PORTS["doh"]
+        return name, (u.path or "/dns-query") + (f"?{u.query}" if u.query else ""), u.netloc or name, port
+    return value or host, None, None, t.get("port") or DEFAULT_PORTS.get(proto, 53)
 
 
 @register
@@ -98,15 +212,25 @@ class DnsProbe(Probe):
         return series.target.get("dns_tries") or s.get("dns_tries", 1)
 
     def client(self, series, s):
-        """builtin (our own UDP queries) or dig (like SmokePing): the target's choice, else Settings → DNS client."""
+        """builtin (our own queries) or dig (like SmokePing): the target's choice, else Settings → DNS client.
+        DoT and DoH always use the built-in client."""
+        if self.proto(series) in ("dot", "doh"):
+            return "builtin"
         return series.target.get("dns_client") or s.get("dns_client") or "builtin"
+
+    @staticmethod
+    def proto(series):
+        return series.target.get("dns_proto") or "udp"
+
+    errors = {}  # series key -> why its last round got no answers over TCP, DoT or DoH (shown by "Test now")
 
     def dig_available(self):
         return bool(shutil.which("dig"))
 
     def duration(self, series, s):
+        connect = self.timeout_ms(series, s) if self.proto(series) != "udp" else 0  # opening the connection
         return (self.count(series, s) * self.spacing_ms(series, s)
-                + self.timeout_ms(series, s) * self.tries(series, s)) / 1000
+                + self.timeout_ms(series, s) * self.tries(series, s) + connect) / 1000
 
     async def run(self, series, s):
         no_dig = [x for x in series if x.address and self.client(x, s) == "dig"] if not self.dig_available() else []
@@ -119,12 +243,28 @@ class DnsProbe(Probe):
             t = x.target
             qname = t.get("dns_query") or "."
             qtype = t.get("dns_type") or ("NS" if qname == "." else "A")
-            port = t.get("port") or 53
+            proto = self.proto(x)
             timeout = self.timeout_ms(x, s) / 1000
             tries = self.tries(x, s)
-            once = dig_once if self.client(x, s) == "dig" else query_once
-            vals = await spaced(cnt, self.spacing_ms(x, s) / 1000,
-                                lambda: once(x.address, x.family, port, qname, qtype, timeout, tries))
+            if proto in ("dot", "doh") or (proto == "tcp" and self.client(x, s) == "builtin"):
+                tls_name, path, host_header, port = endpoint(t, x.address)
+                conn = Conn(proto, x.address, x.family, port, tls_name, path, host_header, timeout)
+                try:
+                    vals = await spaced(cnt, self.spacing_ms(x, s) / 1000, lambda: conn.query(qname, qtype, tries))
+                finally:
+                    conn.close()
+                if conn.error and all(v is None for v in vals):
+                    self.errors[x.key] = conn.error
+                else:
+                    self.errors.pop(x.key, None)
+                return x.key, to_result(vals)
+            port = t.get("port") or 53
+            if self.client(x, s) == "dig":
+                tcp = proto == "tcp"
+                once = lambda: dig_once(x.address, x.family, port, qname, qtype, timeout, tries, tcp)
+            else:
+                once = lambda: query_once(x.address, x.family, port, qname, qtype, timeout, tries)
+            vals = await spaced(cnt, self.spacing_ms(x, s) / 1000, once)
             return x.key, to_result(vals)
 
         out = dict(await asyncio.gather(*[measure(x) for x in series if x.key not in skip]))
