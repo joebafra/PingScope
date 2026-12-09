@@ -2,6 +2,12 @@
 
 All notable changes to PingScope, newest first. Versions are numbered 0.010, 0.011, 0.012 and so on. A release is a Git tag (`v0.011`) and a Docker image tag (`joebafra/pingscope:0.011`); `latest` always follows the `main` branch. The commit after the date is the one shown next to the version in the dashboard footer and under *Admin → Settings → Status*.
 
+## 0.030 — 2026-12-09
+
+### Added
+
+- **Label per target** (*Edit target → Label*), for example the customer: shown right after the target's name in every alert, problem and resolved (Telegram, Pushover, ntfy, email subject and text, and as `target_label` in webhooks), and for logged-in users on the dashboard (overview, group and target pages, history) and in the admin panel. Search finds it too. Visitors never get it, not even in the API. The *Note* stays internal.
+
 ## 0.029 — 2026-12-09 · [58d5aca](https://github.com/joebafra/PingScope/commit/58d5aca)
 
 ### Added

@@ -187,7 +187,7 @@ function paneTargets(){
   if (A.gid !== 'all') ts = sortTargets(ts.filter(t => t.group_id === A.gid), A.groupMap.get(A.gid)?.sort_mode);
   if (A.q){
     const words = A.q.toLowerCase().split(/\s+/);
-    ts = A.data.targets.filter(t => { const hay = [t.name, t.host, t.host_v6, t.dns_query, t.note, pathText(t.group_id)].join(' ').toLowerCase(); return words.every(w => hay.includes(w)); });
+    ts = A.data.targets.filter(t => { const hay = [t.name, t.label, t.host, t.host_v6, t.dns_query, t.note, pathText(t.group_id)].join(' ').toLowerCase(); return words.every(w => hay.includes(w)); });
   }
   return ts;
 }
@@ -221,7 +221,7 @@ async function renderOfflinePane(){
   $('#offbody').outerHTML = `<div class="tblwrap"><table class="tbl ttbl"><thead><tr><th style="width:28px"><input type="checkbox" id="selAll"></th><th>Name</th><th class="hide-sm">Group</th><th>Type</th><th class="hide-sm">Host</th><th>Offline since</th><th>Reason</th><th></th></tr></thead><tbody>` +
     (rows.length ? rows.map(o => { const t = byId.get(o.id);
       return `<tr data-t="${t.id}"><td><input type="checkbox" class="sel" ${A.sel.has(t.id) ? 'checked' : ''}></td>
-        <td class="nm"><a href="#" class="tedit"><b>${esc(t.name)}</b></a>${t.alert_skip ? ' ' + PS.icon('bell-off', 'No alerts for this target', '(no alerts)') : ''}</td>
+        <td class="nm"><a href="#" class="tedit"><b>${esc(t.name)}</b></a>${t.label ? ` <span class="tlabel">${esc(t.label)}</span>` : ''}${t.alert_skip ? ' ' + PS.icon('bell-off', 'No alerts for this target', '(no alerts)') : ''}</td>
         <td class="hide-sm small muted grp">${esc(pathText(t.group_id))}</td><td>${probeBadge(t.probe)}</td>
         <td class="hide-sm mono small wrap">${esc(t.host || t.host_v6)}</td>
         <td class="nowrap">${o.never ? `<span style="color:var(--bad)">never replied</span>${o.since ? `<div class="faint small">added ${fmtShort(o.since)}</div>` : ''}`
@@ -266,7 +266,7 @@ function renderTargetsPane(){
       `<th>Type</th><th class="hide-sm">Host</th><th class="hide-sm hide-md">IPv6</th><th>Status</th><th></th></tr></thead><tbody>` +
     (ts.length ? ts.map((t, i) => `<tr data-t="${t.id}" draggable="true" class="${t.enabled ? '' : 'off'}">
         <td><input type="checkbox" class="sel" ${A.sel.has(t.id) ? 'checked' : ''}></td>
-        <td class="nm"><a href="#" class="tedit"><b>${esc(t.name)}</b></a>${t.alert_skip ? ' ' + PS.icon('bell-off', 'No alerts for this target', '(no alerts)') : ''}${t.note ? `<div class="faint small">${esc(t.note.slice(0, 80))}</div>` : ''}</td>
+        <td class="nm"><a href="#" class="tedit"><b>${esc(t.name)}</b></a>${t.label ? ` <span class="tlabel">${esc(t.label)}</span>` : ''}${t.alert_skip ? ' ' + PS.icon('bell-off', 'No alerts for this target', '(no alerts)') : ''}${t.note ? `<div class="faint small">${esc(t.note.slice(0, 80))}</div>` : ''}</td>
         ${showGroup ? `<td class="hide-sm small muted grp">${esc(pathText(t.group_id))}</td>` : ''}
         <td>${probeBadge(t.probe)}</td>
         <td class="hide-sm mono small wrap">${esc(t.host)}${t.port && t.probe !== 'ping' ? `<span class="faint">:${t.port}</span>` : ''}</td>
@@ -349,6 +349,7 @@ function openTarget(t, gid){
   for (const k of ['name', 'probe', 'host', 'host_v6', 'families', 'dns_query', 'dns_type', 'note']) tform[k].value = p[k] ?? '';
   tform.port.value = p.port ?? ''; tform.count.value = p.count ?? '';
   for (const k of ['spacing_ms', 'timeout_ms', 'packet_size']) tform[k].value = p[k] ?? '';
+  tform.label.value = p.label || '';
   tform.dns_tries.innerHTML = `<option value="">Same as Settings: ${A.data.settings.dns_tries}</option>` + [1, 2, 3].map(n => `<option value="${n}">${n}</option>`).join('');
   tform.dns_tries.value = p.dns_tries ?? '';
   const clients = {builtin: 'Built-in (UDP)', dig: 'dig, like SmokePing'};
@@ -935,7 +936,7 @@ async function viewAlerts(){
   const r = await api('api/admin/alerts');
   const open = r.alerts.filter(a => !a.ended), done = r.alerts.filter(a => a.ended);
   const row = a => `<tr><td>${a.ended ? '<span class="akind ok">resolved</span>' : `<span class="akind ${a.kind}">${a.kind === 'down' ? 'down' : a.kind === 'dns' ? 'DNS' : 'packet loss'}</span>`}</td>
-    <td><a href="./#/t/${a.target_id}"><b>${esc(a.name)}</b></a> <span class="badge">IPv${a.family}</span><div class="muted small">${esc(a.group)}</div></td>
+    <td><a href="./#/t/${a.target_id}"><b>${esc(a.name)}</b></a>${a.label ? ` <span class="tlabel">${esc(a.label)}</span>` : ''} <span class="badge">IPv${a.family}</span><div class="muted small">${esc(a.group)}</div></td>
     <td class="muted small">${fmtShort(a.started)}${a.ended ? ` → ${fmtShort(a.ended)}` : ''}<br>${fmtDur((a.ended || r.now) - a.started)}</td>
     <td class="small">${a.kind === 'dns' ? '<span class="muted">DNS lookup failed</span>' : a.kind === 'down' && !a.ended ? '100% loss' : `now ${a.last_loss == null ? '–' : a.last_loss.toFixed(0) + '%'} · worst ${a.peak_loss == null ? '–' : a.peak_loss.toFixed(0) + '%'}`}</td>
     <td class="small muted">${a.emailed ? '✓ sent' : '<span title="No message was sent for this alert (no channel set up, or sending failed)">not sent</span>'}</td></tr>`;

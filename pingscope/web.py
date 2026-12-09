@@ -326,6 +326,8 @@ def tree(request: Request, _=Depends(can_view)):
         hold = on_hold(t, time.time())
         if hold:
             item["hold"] = {"mode": hold, "until": t["hold_until"]}
+        if admin and t["label"]:  # e.g. the customer: logged-in users only, never visitors
+            item["label"] = t["label"]
         if t["probe"] == "ping":
             item["size"] = t["packet_size"] or s["ping_size"]
         elif t["probe"] == "dns":
@@ -375,6 +377,7 @@ def history(request: Request, days: int = Query(7, ge=1, le=90), _=Depends(can_v
                    "ended": a["ended"], "peak_loss": a["peak_loss"], "last_loss": a["last_loss"]}
             if logged_in:  # "No alerts for this target": recorded, but hidden from the visit note and filterable
                 row["skip"] = bool(t["alert_skip"])
+                row["label"] = t["label"]
             rows.append(row)
     return {"alerts": rows, "now": int(time.time()), "days": days}
 
@@ -919,7 +922,7 @@ def alert_list():
     for a in store.alert_list(300):
         t = targets.get(a["target_id"])
         if t:
-            rows.append({**a, "name": t["name"], "group": path(t["group_id"])})
+            rows.append({**a, "name": t["name"], "label": t["label"], "group": path(t["group_id"])})
     s = store.settings()
     return {"alerts": rows, "now": int(time.time()), "email_problem": alerts_mod.email_ready(s),
             "telegram_problem": alerts_mod.telegram_ready(alerts_mod.with_contacts(s, store)),

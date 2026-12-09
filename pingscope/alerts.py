@@ -689,7 +689,9 @@ class Alerter:
                 ev = "down"
             probe = PROBE_SHORT.get(x.target["probe"], x.target["probe"])
             loss = a["peak_loss"] if ev == "resolved" else a["last_loss"]
-            rows.append({"ev": ev, "status": label[ev], "name": x.target["name"], "group": path(x.target["group_id"]),
+            tag = (x.target.get("label") or "").strip()  # e.g. the customer, right after the name in every message
+            rows.append({"ev": ev, "status": label[ev], "name": x.target["name"] + (f" · {tag}" if tag else ""),
+                         "target_name": x.target["name"], "label": tag, "group": path(x.target["group_id"]),
                          "fam": f"IPv{x.family}", "addr": x.address or x.target.get("host") or "", "what": what,
                          "link": f"{base_url()}#/t/{x.target_id}" if base_url() else "",
                          "public_link": public and not g.get("hidden_effective"),
@@ -748,7 +750,8 @@ class Alerter:
         return {"source": "pingscope", "test": test, "site": s.get("site_title") or "PingScope", "time": ts,
                 "time_iso": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(ts)), "title": subject, "text": text,
                 "dashboard": base_url() or None,
-                "events": [{"status": status[r["ev"]], "label": r["status"], "target": r["name"], "group": r["group"],
+                "events": [{"status": status[r["ev"]], "status_label": r["status"], "target": r["target_name"],
+                            "target_label": r["label"] or None, "group": r["group"],
                             "family": r["fam"], "address": r["addr"], "message": r["what"], "link": r["link"] or None}
                            for r in rows]}
 

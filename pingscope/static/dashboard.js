@@ -48,11 +48,12 @@ const isProblem = t => t.hold?.mode !== 'pause' && (['loss', 'down'].includes(tS
 const holdChip = t => t.hold ? `<span class="holdchip ${t.hold.mode}" title="${t.hold.mode === 'pause' ? 'Not measured' : 'Measured, no alerts'}">${t.hold.mode === 'pause' ? 'Paused' : 'Maintenance'}${t.hold.until ? ' until ' + fmtShort(t.hold.until) : ''}</span>` : '';
 function gPath(gid){ const out = []; while (gid && S.groups.has(gid)){ const g = S.groups.get(gid); out.unshift(g); gid = g.parent_id; } return out; }
 const pathText = gid => gPath(gid).map(g => g.name).join(' › ');
-const byType = t => !S.ptype || t.probe === S.ptype;  // the probe type filter next to the search box
+const byType = t => !S.ptype || t.probe === S.ptype;
+const labelTag = t => t.label ? ` <span class="tlabel">${esc(t.label)}</span>` : '';  // logged in only (e.g. the customer)  // the probe type filter next to the search box
 function matches(t){
   if (!byType(t)) return false;
   if (!S.q) return true;
-  const hay = [t.name, t.host, t.host_v6, pathText(t.group_id), ...t.series.map(s => s.address)].join(' ').toLowerCase();
+  const hay = [t.name, t.label, t.host, t.host_v6, pathText(t.group_id), ...t.series.map(s => s.address)].join(' ').toLowerCase();
   return S.q.toLowerCase().split(/\s+/).every(w => hay.includes(w));
 }
 
@@ -218,7 +219,7 @@ function fillOverview(problemsOnly){
   $$('.c6').forEach(e => e.classList.toggle('hidden', !fams.includes(6)));
   $('#rowcount').textContent = `${rows.length} target${rows.length === 1 ? '' : 's'}`;
   $('#rows').innerHTML = rows.length ? rows.map(t =>
-    `<tr class="click" data-t="${t.id}"><td><div class="tname">${esc(t.name)} ${holdChip(t)}<span class="mobile-only">${probeBadge(t.probe)}</span></div>` +
+    `<tr class="click" data-t="${t.id}"><td><div class="tname">${esc(t.name)}${labelTag(t)} ${holdChip(t)}<span class="mobile-only">${probeBadge(t.probe)}</span></div>` +
     (t.host || t.host_v6 ? `<div class="tpath mono">${esc(t.host || t.host_v6)}</div>` : `<div class="tpath mobile-only">${esc(pathText(t.group_id))}</div>`) + '</td>' +
     `<td class="col-group tpath">${esc(pathText(t.group_id))}</td><td class="col-type">${probeBadge(t.probe)}</td>` +
     fams.map(f => `<td class="col-fam">${t.hold?.mode === 'pause' && famSeries(t, f) ? '<span class="val none">paused</span>' : valHTML(famSeries(t, f))}</td>`).join('') +
@@ -252,7 +253,7 @@ async function viewHistory(){
   const skipped = r.alerts.filter(a => a.skip).length, hideSkip = skipped && $('#hskip').checked;
   $('#hskipwrap').classList.toggle('hidden', !skipped);
   $('#hskipwrap').lastChild.textContent = ` Hide targets without alerts (${skipped})`;
-  const rows = r.alerts.filter(a => !(hideSkip && a.skip) && q.every(w => `${a.name} ${a.group}`.toLowerCase().includes(w)));
+  const rows = r.alerts.filter(a => !(hideSkip && a.skip) && q.every(w => `${a.name} ${a.label || ''} ${a.group}`.toLowerCase().includes(w)));
   const open = rows.filter(a => !a.ended), done = rows.filter(a => a.ended);
   const dur = done.reduce((n, a) => n + (a.ended - a.started), 0);
   $('#htiles').innerHTML =
@@ -264,7 +265,7 @@ async function viewHistory(){
   const kind = a => a.kind === 'down' ? 'down' : a.kind === 'dns' ? 'DNS' : 'packet loss';
   const row = a => `<tr>
       <td><span class="hkind ${a.ended ? 'ok' : a.kind}">${a.ended ? 'resolved' : kind(a)}</span>${a.ended ? `<div class="faint small">was ${kind(a)}</div>` : ''}</td>
-      <td><a href="#/t/${a.target_id}"><b>${esc(a.name)}</b></a> <span class="badge">IPv${a.family}</span>${a.skip ? ' ' + PS.icon('bell-off', 'No alerts for this target', '(no alerts)') : ''}<div class="muted small">${esc(a.group)}</div></td>
+      <td><a href="#/t/${a.target_id}"><b>${esc(a.name)}</b></a>${a.label ? ` <span class="tlabel">${esc(a.label)}</span>` : ''} <span class="badge">IPv${a.family}</span>${a.skip ? ' ' + PS.icon('bell-off', 'No alerts for this target', '(no alerts)') : ''}<div class="muted small">${esc(a.group)}</div></td>
       <td class="small" style="white-space:nowrap">${a.ended && dayLabel(a.started) !== dayLabel(a.ended) ? fmtShort(a.started) : hhmm(a.started)} → ${a.ended ? (dayLabel(a.started) !== dayLabel(a.ended) ? fmtShort(a.ended) : hhmm(a.ended)) : '<b>now</b>'}<div class="muted">${fmtDur((a.ended || r.now) - a.started)}</div></td>
       <td class="small">${a.kind === 'dns' ? '<span class="muted">lookup failed</span>' : `worst ${a.peak_loss == null ? '–' : a.peak_loss.toFixed(0) + '%'}${!a.ended && a.last_loss != null ? `<div class="muted">now ${a.last_loss.toFixed(0)}%</div>` : ''}`}</td></tr>`;
   const table = list => `<div class="tblwrap"><table class="tbl htbl"><thead><tr><th>Status</th><th>Target</th><th>Time</th><th>Loss</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>`;
@@ -306,7 +307,7 @@ function viewGroup(gid){
 
 function targetRow(t){
   const el = document.createElement('div'); el.className = 'trow'; el.dataset.t = t.id;
-  el.innerHTML = `<div class="thead"><a class="tname" href="#/t/${t.id}">${esc(t.name)}</a>${probeBadge(t.probe)}` +
+  el.innerHTML = `<div class="thead"><a class="tname" href="#/t/${t.id}">${esc(t.name)}</a>${labelTag(t)}${probeBadge(t.probe)}` +
     (hostLabel(t) ? `<span class="host">${esc(hostLabel(t))}</span>${PS.copyBtn(t.host || t.host_v6)}` : '') + '</div>';
   let fams = visibleFams();
   if (fams.length === 2){
@@ -386,7 +387,7 @@ function viewTarget(tid){
   const s4 = famSeries(t, 4), s6 = famSeries(t, 6);
   main.innerHTML =
     `<div class="crumbs"><a href="#/">Overview</a>${path.map(p => ` › <a href="#/g/${p.id}">${esc(p.name)}</a>`).join('')}</div>` +
-    `<div class="row" style="flex-wrap:wrap"><h1 style="margin:0">${esc(t.name)}</h1>${probeBadge(t.probe, S.data.probes[t.probe])}${holdChip(t)}` +
+    `<div class="row" style="flex-wrap:wrap"><h1 style="margin:0">${esc(t.name)}</h1>${labelTag(t)}${probeBadge(t.probe, S.data.probes[t.probe])}${holdChip(t)}` +
     (S.data.can_edit ? `<a class="btn sm" href="admin#edit=${t.id}" style="margin-left:auto">Edit</a>` : '') + '</div>' +
     (t.host !== undefined ? `<div class="info">` +
       (t.host ? `<span>Host <b>${esc(t.host)}</b>${PS.copyBtn(t.host)}</span>` : '') +

@@ -60,6 +60,8 @@ def clean_target(data, probes):
     t["dns_query"] = str(data.get("dns_query") or "").strip().rstrip(".")[:253] if data.get("dns_query") else ""
     t["dns_type"] = str(data.get("dns_type") or "A").strip().upper()
     t["note"] = str(data.get("note") or "").strip()[:1000]
+    # label: shown in alerts and, for logged-in users, on the dashboard (e.g. the customer); never to visitors
+    t["label"] = " ".join(str(data.get("label") or "").split())[:80]
     t["mtr"] = bool(data.get("mtr", True))
     t["enabled"] = bool(data.get("enabled", True))
     t["alert_skip"] = bool(data.get("alert_skip", False))

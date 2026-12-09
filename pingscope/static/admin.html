@@ -155,6 +155,8 @@ tr.off td{opacity:.5}
       <input name="alert_rounds" type="number" min="1" max="60" style="width:140px" placeholder="group setting">
       <div class="help">Override for this target only, e.g. 1 for a critical link or 5 for a flaky one. Empty = the group's setting.</div></label>
     <label class="check"><input type="checkbox" name="alert_skip"> <span>No alerts for this target <span class="muted small">(skip it when its group has notifications on)</span></span></label>
+    <label class="field" data-f="label"><span>Label <span class="faint">(for example the customer)</span></span><input name="label" maxlength="80" placeholder="Klant Jansen">
+      <div class="help">Shown right after the name in every alert (Telegram, Pushover, ntfy, email, webhook), and on the dashboard for logged-in users. Visitors don't see it.</div></label>
     <label class="field" data-f="note"><span>Note <span class="faint">(only visible here)</span></span><textarea name="note" rows="2" style="font-family:inherit;font-size:13px"></textarea></label>
     <div class="testres" id="testRes"></div>
   </div>
