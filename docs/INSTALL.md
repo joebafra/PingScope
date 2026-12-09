@@ -300,6 +300,12 @@ PingScope can alert you when targets have packet loss or are down, by **Telegram
 4. **Admin → Alerts → Find chat IDs:** shows the chats that wrote to your bot. Click **Save as contact** to store one under **Telegram contacts** with a name of your choice. Tick **Gets all alerts** for yourself (or put the ID in *Settings → Notifications → Telegram chat IDs*).
 5. **Admin → Alerts → Send test alert:** sends a sample alert, marked TEST, exactly as a real one looks, to every admin channel (Telegram, Pushover and email). Each contact also has its own *Test* button.
 
+**Groups, channels and topics:**
+
+- *Group:* add the bot to the group and send `/start@YourBot` there (in groups a bot only sees commands meant for it). The group shows up in *Find chat IDs* with a negative ID.
+- *Channel:* make the bot an administrator of the channel with the right to post messages, and post something. The channel shows up with an ID starting with `-100`; for a public channel `@channelname` works too.
+- *Topic* in a group with topics: send `/start@YourBot` **in that topic**. *Find chat IDs* lists it as "Group › Topic" with an ID like `-1001234567890:5` (the group, a colon and the topic). Without the topic part, messages go to the group's General topic. To move an existing contact to a topic, add `:5` to its chat ID; its targets and groups follow.
+
 **Alerts for a customer:** save the customer as a Telegram contact (they first send /start to your bot, or add the bot to a group), then in the target's edit dialog tick them under *Also send alerts for this target to*. Unsaved chat IDs can be typed in the field below. Those chats get messages about that target only, without group names. Notifications must be on for the target's group. *Send test alert* in the dialog checks it. The same works for a whole group: *Edit group → Also send alerts for this group to* (also when the group follows its parent's notification settings). Those chats get messages about every target in that group and its subgroups; on the targets they show as "via group". Deleting a contact also removes it from its targets and groups.
 
 ### Pushover

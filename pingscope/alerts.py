@@ -106,10 +106,13 @@ def _tg_call(s, method, payload=None):
 
 
 def send_telegram(s, chat_id, text_html):
-    """Send a message (Telegram HTML) to one chat, split into parts when it is too long."""
+    """Send a message (Telegram HTML) to one chat, split into parts when it is too long. "<chat>:<topic id>" sends to
+    a topic in a group with topics (forum); without a topic it goes to the group's General topic."""
     why = telegram_ready(s, chats=[chat_id])
     if why:
         raise RuntimeError(f"Telegram is not set up: {why}")
+    chat, _, topic = str(chat_id).partition(":")
+    where = {"chat_id": chat, **({"message_thread_id": int(topic)} if topic.isdigit() else {})}
     parts, cur = [], ""
     for line in text_html.split("\n"):
         if len(cur) + len(line) + 1 > 3900:
@@ -120,7 +123,7 @@ def send_telegram(s, chat_id, text_html):
     for part in parts:
         if part.strip():
             try:
-                _tg_call(s, "sendMessage", {"chat_id": chat_id, "text": part, "parse_mode": "HTML",
+                _tg_call(s, "sendMessage", {**where, "text": part, "parse_mode": "HTML",
                                             "disable_web_page_preview": True})
             except RuntimeError as e:
                 raise RuntimeError(f"chat {chat_id}: {e}")
@@ -138,8 +141,15 @@ def telegram_chats(s):
             name = c.get("title") or " ".join(x for x in (c.get("first_name"), c.get("last_name")) if x)
             if c.get("username"):
                 name += f" (@{c['username']})"
-            out[c["id"]] = {"id": c["id"], "name": name.strip(), "type": c.get("type")}
-    return list(out.values())
+            out[str(c["id"])] = {"id": str(c["id"]), "name": name.strip() + (" · General topic" if c.get("is_forum") else ""),
+                                 "type": c.get("type")}
+            # A message in a topic of a group with topics: also list the topic, as "<chat>:<topic id>"
+            if m.get("is_topic_message") and m.get("message_thread_id"):
+                created = m.get("forum_topic_created") or (m.get("reply_to_message") or {}).get("forum_topic_created") or {}
+                key = f"{c['id']}:{m['message_thread_id']}"
+                topic = created.get("name") or (out.get(key) or {}).get("topic") or f"topic {m['message_thread_id']}"
+                out[key] = {"id": key, "name": f"{name.strip()} › {topic}", "type": "topic", "topic": topic}
+    return [{k: v for k, v in c.items() if k != "topic"} for c in out.values()]
 
 
 def wh_url(s):

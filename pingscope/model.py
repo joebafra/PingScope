@@ -2,6 +2,10 @@
 import ipaddress
 import re
 
+# A Telegram chat: a number (users, groups: -123…, supergroups and channels: -100…) or @name of a public channel,
+# optionally with ":<topic id>" for a topic in a group with topics ("-1001234567890:5")
+CHAT_ID_RE = r"(?:-?\d{3,20}|@[A-Za-z]\w{4,31})(?::\d{1,10})?"
+
 FAMILY_MODES = {
     "auto": "IPv4 + IPv6",
     "ipv4": "IPv4 only",
@@ -61,9 +65,9 @@ def clean_target(data, probes):
     t["alert_skip"] = bool(data.get("alert_skip", False))
     t["hide_address"] = bool(data.get("hide_address", False))
     ids = [x for x in re.split(r"[\s,;]+", str(data.get("alert_chat_ids") or "").strip()) if x]
-    bad = [x for x in ids if not re.fullmatch(r"-?\d{3,20}|@[A-Za-z]\w{4,31}", x)]
+    bad = [x for x in ids if not re.fullmatch(CHAT_ID_RE, x)]
     if bad:
-        err["alert_chat_ids"] = f"Not a Telegram chat ID: {', '.join(bad[:3])} (use numbers like 123456789 or -100123…)"
+        err["alert_chat_ids"] = f"Not a Telegram chat ID: {', '.join(bad[:3])} (use numbers like 123456789 or -100123…, or -100123…:5 for a topic)"
     t["alert_chat_ids"] = ", ".join(dict.fromkeys(ids))[:500]
     ar = str(data.get("alert_rounds") if data.get("alert_rounds") is not None else "").strip()
     t["alert_rounds"] = None

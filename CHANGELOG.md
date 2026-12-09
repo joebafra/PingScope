@@ -2,6 +2,12 @@
 
 All notable changes to PingScope, newest first. Versions are numbered 0.010, 0.011, 0.012 and so on. A release is a Git tag (`v0.011`) and a Docker image tag (`joebafra/pingscope:0.011`); `latest` always follows the `main` branch. The commit after the date is the one shown next to the version in the dashboard footer and under *Admin → Settings → Status*.
 
+## 0.027 — 2026-12-09
+
+### Added
+
+- **Telegram topics.** In a group with topics, alerts can go to one topic instead of General: use `<chat ID>:<topic ID>` as chat ID, for example `-1001234567890:5`, for contacts, *Settings → Telegram chat IDs*, targets and groups. *Find chat IDs* lists every topic in which the bot got a message as "Group › Topic", ready to save as a contact. To move an existing contact, add `:<topic ID>` to its chat ID.
+
 ## 0.026 — 2026-11-17 · [bd2beaf](https://github.com/joebafra/PingScope/commit/bd2beaf)
 
 ### Added

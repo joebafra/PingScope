@@ -951,7 +951,7 @@ async function viewAlerts(){
     try {
       const {chats} = await api('api/admin/telegram/chats');
       box.innerHTML = chats.length ? `<p class="small" style="margin:12px 0 6px">Chats that recently wrote to your bot:</p><div class="tblwrap"><table class="tbl"><tbody>${chats.map(c => `<tr><td><b>${esc(c.name || '(no name)')}</b> <span class="muted small">${esc(c.type || '')}</span></td><td class="mono">${c.id}</td><td class="acts">${(A.data.contacts || []).some(x => x.chat_id === String(c.id)) ? '<span class="muted small">saved</span>' : `<button class="btn sm" data-save="${c.id}" data-name="${esc(c.name || '')}">Save as contact</button>`} <button class="btn sm ghost" data-copy="${c.id}">Copy</button></td></tr>`).join('')}</tbody></table></div><p class="muted small">Save yourself as a contact with "Gets all alerts" on; save a customer and tick them on their target.</p>`
-        : '<p class="small" style="margin:12px 0 0">No chats found. Open your bot in Telegram, send <b>/start</b> (or add the bot to a group and send a message there), then click Find chat IDs again. Telegram only remembers messages of the last 24 hours.</p>';
+        : '<p class="small" style="margin:12px 0 0">No chats found. Open your bot in Telegram, send <b>/start</b> (or add the bot to a group and send a message there; for a topic, send it in that topic), then click Find chat IDs again. Telegram only remembers messages of the last 24 hours.</p>';
       box.onclick = async e => {
         const b = e.target.closest('[data-copy]'); if (b){ navigator.clipboard?.writeText(b.dataset.copy); toast('Copied ' + b.dataset.copy); }
         const sv = e.target.closest('[data-save]');

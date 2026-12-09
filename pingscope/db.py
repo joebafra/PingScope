@@ -10,6 +10,7 @@ import time
 from array import array
 
 from . import settings as settings_mod
+from .model import CHAT_ID_RE
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS groups(
@@ -356,7 +357,7 @@ class Store:
 
     def set_group_chats(self, gid, value):
         ids = [x for x in re.split(r"[\s,;]+", str(value or "").strip()) if x]
-        bad = [x for x in ids if not re.fullmatch(r"-?\d{3,20}|@[A-Za-z]\w{4,31}", x)]
+        bad = [x for x in ids if not re.fullmatch(CHAT_ID_RE, x)]
         if bad:
             raise ValueError(f"Not a Telegram chat ID: {', '.join(bad[:3])}")
         with self.lock, self.c:
@@ -565,8 +566,8 @@ class Store:
 
     def save_contact(self, cid, chat_id, label, is_default):
         chat_id, label = str(chat_id or "").strip(), str(label or "").strip()[:100]
-        if not re.fullmatch(r"-?\d{3,20}|@[A-Za-z]\w{4,31}", chat_id):
-            raise ValueError("Not a Telegram chat ID (use numbers like 123456789 or -100123…)")
+        if not re.fullmatch(CHAT_ID_RE, chat_id):
+            raise ValueError("Not a Telegram chat ID (use numbers like 123456789 or -100123…, or -100123…:5 for a topic)")
         if not label:
             raise ValueError("Give the contact a name")
         try:

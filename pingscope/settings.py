@@ -90,7 +90,8 @@ SCHEMA = {
                            "variable, if set, takes priority.", None, None),
     "telegram_chat_ids": ("", str, "Notifications", "Telegram chat IDs",
                           "Where alerts go by default: one or more chat IDs, separated by commas. Send /start to your bot "
-                          "and use Admin → Alerts → Find chat IDs. Per target you can add extra chat IDs, e.g. for the "
+                          "and use Admin → Alerts → Find chat IDs. A topic in a group with topics is <chat ID>:<topic ID>, "
+                          "for example -1001234567890:5. Per target you can add extra chat IDs, e.g. for the "
                           "customer of that connection.", None, None),
     "pushover_token": ("", "secret", "Notifications", "Pushover application token",
                        "From pushover.net → Your Applications → Create an Application/API Token. Stored on the server "
