@@ -37,6 +37,7 @@ class Collector:
         await self.mtr.init()
         self.latest = await asyncio.to_thread(self.store.latest_all, int(time.time()) - 3600)
         self.loss_1h = await asyncio.to_thread(self.store.recent_loss, int(time.time()) - 3600)
+        self._optimized = 0
         await self.plan_only()
         while True:
             interval = self.store.settings()["interval"]
@@ -99,9 +100,43 @@ class Collector:
         except Exception:
             log.exception("Checking alerts failed")
         await asyncio.to_thread(self.store.rollup, ts, s["raw_retention_days"] * 86400)
+        try:
+            await self.maintenance(ts, s)
+        except Exception:
+            log.exception("Database maintenance failed")
         self.last_run = ts
         self.last_duration = round(time.monotonic() - t0, 1)
         log.info("Round %s: %d series in %.1fs", time.strftime("%H:%M", time.localtime(ts)), len(rows), self.last_duration)
+
+    async def maintenance(self, ts, s):
+        """Settings → Storage: PRAGMA optimize at start and every 6 hours; VACUUM at night (03:00–05:00) once a week or
+        month, when at least 20% of the file is free space and there is enough disk space. Checked once per night."""
+        if s.get("db_optimize", True) and ts - getattr(self, "_optimized", 0) >= 6 * 3600:
+            self._optimized = ts
+            await asyncio.to_thread(self.store.optimize)
+        every = VACUUM_EVERY.get(s.get("db_vacuum", "off"))
+        night = time.strftime("%Y-%m-%d", time.localtime(ts))
+        if not every or not 3 <= time.localtime(ts).tm_hour < 5 or getattr(self, "_vacuum_night", None) == night:
+            return
+        self._vacuum_night = night
+        if ts - (int(float(self.store.meta("last_vacuum") or 0))) < every - 6 * 3600:
+            return
+        info = await asyncio.to_thread(self.store.db_info)
+        if not info["size"] or info["free"] / info["size"] < 0.2:
+            log.info("Database: %.0f%% free space, not worth compacting yet", 100 * info["free"] / max(1, info["size"]))
+            return
+        if info["vacuum_problem"]:
+            log.warning("Database not compacted: %s", info["vacuum_problem"])
+            return
+        log.info("Compacting the database (%.0f MB, %.0f MB free)…", info["size"] / 1e6, info["free"] / 1e6)
+        before, after = await asyncio.to_thread(self.store.vacuum)
+        log.info("Database compacted: %.0f MB → %.0f MB", before / 1e6, after / 1e6)
+
+
+
+VACUUM_EVERY = {"weekly": 7 * 86400, "monthly": 30 * 86400}  # Settings → Storage → Compact automatically
+
+
 
 
 def is_due(target, groups, s, ts):

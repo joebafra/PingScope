@@ -22,6 +22,7 @@ from .collector import Collector, measure
 from .db import Store, measure_every, on_hold
 from .model import FAMILY_MODES, DNS_TYPES, ValidationError, clean_target, ip_version
 from .probes import PROBES
+from .probes import dns as dns_probe_mod
 from .resolver import Resolver, Series, lookup
 
 log = logging.getLogger("pingscope")
@@ -333,7 +334,7 @@ def tree(request: Request, _=Depends(can_view)):
         elif t["probe"] == "dns":
             item["tries"] = t["dns_tries"] or s["dns_tries"]  # attempts per query, like dig
             item["client"] = t["dns_client"] or s["dns_client"]  # builtin or dig
-            item["proto"] = t["dns_proto"] or "udp"  # udp, tcp, dot or doh (the DoH URL can be private: not shown)
+            item["proto"] = t["dns_proto"] or "udp"  # udp, tcp, dot, doh or doq (the DoH URL can be private: not shown)
         if addr:  # the DNS query name is never shown on the dashboard, only in the admin edit form
             item.update(host=t["host"], host_v6=t["host_v6"],
                         port=t["port"] if t["probe"] != "ping" else None)
@@ -502,7 +503,8 @@ def admin_data():
                     + ([collector.alerter.last_error] if collector.alerter.last_error else []),
         "status": {"last_run": collector.last_run, "duration": collector.last_duration,
                    "mtr_available": collector.mtr.available,
-                   "fping_available": PROBES["ping"].available(), "dig_available": PROBES["dns"].dig_available()},
+                   "fping_available": PROBES["ping"].available(), "dig_available": PROBES["dns"].dig_available(),
+                   "doq_available": dns_probe_mod.quic_connect is not None, "db": store.db_info()},
     }
 
 
@@ -830,6 +832,16 @@ def updates_request(request: Request):
                                  "on the server, or update by hand.")
     updates_mod.request(_data_dir(), current_user(request)["username"])
     return {"requested": True}
+
+
+@admin.post("/db/vacuum")
+async def db_vacuum():
+    """Settings → Status → Compact now: VACUUM. Measuring (and this panel) waits until it is done."""
+    info = await asyncio.to_thread(store.db_info)
+    if info["vacuum_problem"]:
+        raise HTTPException(400, info["vacuum_problem"])
+    before, after = await asyncio.to_thread(store.vacuum)
+    return {"before": before, "after": after}
 
 
 @admin.get("/export/info")

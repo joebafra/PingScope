@@ -61,6 +61,15 @@ SCHEMA = {
 
     "raw_retention_days": (14, int, "Storage", "Keep per-round data (days)",
                            "Full-resolution data. Older data is kept as hourly summaries forever.", 2, 365),
+    "db_optimize": (True, bool, "Storage", "Optimize the database",
+                    "Runs PRAGMA optimize when PingScope starts and every 6 hours: SQLite refreshes the statistics it "
+                    "uses to run queries fast. Takes a moment and needs no extra disk space.", None, None),
+    "db_vacuum": ("off", str, "Storage", "Compact the database automatically",
+                  "VACUUM rewrites the database without the space of deleted measurements, so the file gets smaller "
+                  "and less fragmented. SQLite reuses that space anyway, so this is optional. Runs at night between "
+                  "03:00 and 05:00 (server time), only when at least 20% of the file is free space and there is enough "
+                  "free disk space (about twice the database). Measuring pauses while it runs: a few minutes for a "
+                  "large database. Settings → Status has a button to do it now.", None, None),
 
     "mtr_enabled": (True, bool, "Traceroutes (mtr)", "Enable mtr", "Run mtr traceroutes alongside the measurements.", None, None),
     "mtr_count": (10, int, "Traceroutes (mtr)", "Cycles per mtr report", "Number of pings per hop in each mtr report.", 1, 100),
@@ -144,6 +153,7 @@ DEFAULTS = {k: v[0] for k, v in SCHEMA.items()}
 
 # Settings that only accept a fixed set of values: key -> [(value, label), ...]
 CHOICES = {
+    "db_vacuum": [("off", "Off"), ("weekly", "Weekly"), ("monthly", "Monthly")],
     "dns_client": [("builtin", "Built-in (UDP)"), ("dig", "dig, like SmokePing")],
     "webhook_format": [("json", "JSON (generic)"), ("slack", "Slack, Mattermost, Rocket.Chat, Google Chat"),
                        ("discord", "Discord")],

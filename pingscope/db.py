@@ -4,7 +4,9 @@ import hmac
 import json
 import os
 import re
+import shutil
 import sqlite3
+import tempfile
 import threading
 import time
 from array import array
@@ -127,6 +129,7 @@ ROLES = ("admin", "viewer")
 
 class Store:
     def __init__(self, path):
+        self.path = os.path.abspath(path)
         d = os.path.dirname(os.path.abspath(path))
         os.makedirs(d, exist_ok=True)
         self.c = sqlite3.connect(path, check_same_thread=False, timeout=30)
@@ -204,6 +207,48 @@ class Store:
         if gone:
             with self.lock, self.c:
                 self.c.executemany("DELETE FROM dns_state WHERE name=?", [(n,) for n in gone])
+
+    # ---- maintenance (Settings → Storage): PRAGMA optimize and VACUUM ----
+
+    def db_info(self):
+        """Size of the database, the free space inside it (reused by SQLite, given back by VACUUM) and the last runs."""
+        page = self._one("PRAGMA page_size")[0]
+        size, free = self._one("PRAGMA page_count")[0] * page, self._one("PRAGMA freelist_count")[0] * page
+        wal = os.path.getsize(self.path + "-wal") if os.path.exists(self.path + "-wal") else 0
+        return {"size": size, "free": free, "wal": wal, "last_optimize": _int_or_none(self.meta("last_optimize")),
+                "last_vacuum": _int_or_none(self.meta("last_vacuum")), "vacuum_problem": self.vacuum_problem(size)}
+
+    def vacuum_problem(self, size):
+        """Why VACUUM can't run now (not enough disk space), or None. It writes a temporary copy (in the temp
+        directory) and, in WAL mode, a log about as large as the database next to it."""
+        d, tmp = os.path.dirname(self.path), tempfile.gettempdir()
+        try:
+            same = os.stat(d).st_dev == os.stat(tmp).st_dev
+            free_d, free_t = shutil.disk_usage(d).free, shutil.disk_usage(tmp).free
+        except OSError as e:
+            return f"can't check the free disk space ({e})"
+        need = size * 1.1 + 50e6
+        if (same and free_d < 2 * need) or (not same and (free_d < need or free_t < need)):
+            return f"not enough free disk space: compacting needs about {2 * need / 1e6:.0f} MB"
+        return None
+
+    def optimize(self):
+        with self.lock:
+            self.c.execute("PRAGMA optimize")
+        self.set_meta("last_optimize", str(int(time.time())))
+
+    def vacuum(self):
+        """Rewrite the database without free space. Holds the store lock meanwhile, so measuring waits.
+        Returns (size before, size after) in bytes."""
+        with self.lock:
+            self.c.commit()
+            page = self.c.execute("PRAGMA page_size").fetchone()[0]
+            before = self.c.execute("PRAGMA page_count").fetchone()[0] * page
+            self.c.execute("VACUUM")
+            self.c.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # the log grew to about the database's size
+            after = self.c.execute("PRAGMA page_count").fetchone()[0] * page
+        self.set_meta("last_vacuum", str(int(time.time())))
+        return before, after
 
     def set_meta_if_missing(self, k, v):
         with self.lock, self.c:
@@ -830,6 +875,13 @@ def _every(v):
     if not 1 <= v <= 60:
         raise ValueError("Measure every must be between 1 and 60 rounds")
     return v
+
+
+def _int_or_none(v):
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return None
 
 
 HOLDS = ("pause", "maintenance")

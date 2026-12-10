@@ -94,16 +94,16 @@ def clean_target(data, probes):
             continue
         if not lo <= t[k] <= hi:
             err[k] = f"must be between {lo} and {hi}"
-    # DNS over UDP (default), TCP, DoT (TLS) or DoH (HTTPS); dns_endpoint: DoT server name or DoH URL (optional)
+    # DNS over UDP (default), TCP, DoT (TLS), DoH (HTTPS) or DoQ (QUIC); dns_endpoint: server name or DoH URL
     t["dns_proto"] = str(data.get("dns_proto") or "").strip().lower()
-    if t["dns_proto"] not in ("", "udp", "tcp", "dot", "doh"):
-        err["dns_proto"] = "must be udp, tcp, dot or doh"
+    if t["dns_proto"] not in ("", "udp", "tcp", "dot", "doh", "doq"):
+        err["dns_proto"] = "must be udp, tcp, dot, doh or doq"
     t["dns_endpoint"] = str(data.get("dns_endpoint") or "").strip()[:300]
     if t["dns_endpoint"] and t["dns_proto"] == "doh" and not re.fullmatch(r"https://[^\s/?#]+(/[^\s#]*)?", t["dns_endpoint"]):
         err["dns_endpoint"] = "a DoH URL like https://cloudflare-dns.com/dns-query"
-    elif t["dns_endpoint"] and t["dns_proto"] == "dot" and not (is_hostname(t["dns_endpoint"]) or ip_version(t["dns_endpoint"])):
+    elif t["dns_endpoint"] and t["dns_proto"] in ("dot", "doq") and not (is_hostname(t["dns_endpoint"]) or ip_version(t["dns_endpoint"])):
         err["dns_endpoint"] = "the server's name on its certificate, like dns.quad9.net"
-    if t["dns_proto"] not in ("dot", "doh"):
+    if t["dns_proto"] not in ("dot", "doh", "doq"):
         t["dns_endpoint"] = ""
     t["dns_client"] = str(data.get("dns_client") or "").strip().lower()
     if t["dns_client"] not in ("", "builtin", "dig"):

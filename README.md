@@ -80,14 +80,14 @@ It is a single small Python service with a SQLite database. Install it on a Linu
 
 - **Three probe types**, each a small plugin:
   - **Ping (ICMP)** with [fping](https://fping.org/): round-trip time and packet loss. All targets of a round are pinged in parallel by one fping process per address family, so hundreds of targets cost very little.
-  - **DNS query**: response time of a DNS server for a query, over UDP, TCP, DoT or DoH. Choose the query name and record type (A, AAAA, NS, SOA, MX, TXT, CNAME, PTR). Any valid answer counts, including NXDOMAIN.
+  - **DNS query**: response time of a DNS server for a query, over UDP, TCP, DoT, DoH or DoQ. Choose the query name and record type (A, AAAA, NS, SOA, MX, TXT, CNAME, PTR). Any valid answer counts, including NXDOMAIN.
   - **TCP connect**: time to open a TCP connection to a port (443 by default). Useful for hosts that block ICMP, or to watch a web or mail server.
 - **Every minute by default**, with 20 pings of 56 bytes (or 10 DNS queries / TCP connects) per target per round, spaced one second apart. Interval, counts, spacing, timeout and ping packet size are settings.
 - **Per-target probe settings:** a target can have its own probes per round, spacing, timeout and packet size (*Edit target → Probe settings*), like a separate probe definition in SmokePing.
 - **Interval per group or target:** measure some targets less often, e.g. a gateway every minute and a website every 5 minutes (*Measure every* in the group dialog or under *Probe settings*, in whole rounds). Graphs and alerts follow each target's own rounds.
 - **Pause or maintenance** per target, for an hour, 4 hours, a day or until you resume (*Pause…* in the target list, also for a selection): *pause* stops measuring (a gap in the graphs), *maintenance* keeps measuring without alerts. Both end by themselves.
 - **DNS attempts per query:** like dig, a DNS query without an answer can be sent again (up to 3 times) and the time of the answered attempt counts. Default 1, so every lost query shows; SmokePing's DNS probe uses dig's defaults (3 attempts of 5 s), so imported DNS targets get the same.
-- **DNS over UDP, TCP, DoT and DoH**, per target: plain DNS on port 53, DNS over TLS (853) and DNS over HTTPS (443, with a DoH URL such as `https://cloudflare-dns.com/dns-query`). The certificate is always checked, and the connection stays open during a round, as browsers and resolvers do, so the time is that of the query itself. *Test now* shows why an encrypted server doesn't answer (for example a certificate for another name).
+- **DNS over UDP, TCP, DoT, DoH and DoQ**, per target: plain DNS on port 53, DNS over TLS (853), DNS over QUIC (853) and DNS over HTTPS (443, with a DoH URL such as `https://cloudflare-dns.com/dns-query`). The certificate is always checked, and the connection stays open during a round, as browsers and resolvers do, so the time is that of the query itself. *Test now* shows why an encrypted server doesn't answer (for example a certificate for another name).
 - **DNS client: built-in or dig.** By default PingScope sends DNS queries itself over UDP, from one process. Choose *dig* (globally or per target) to run dig for every query, exactly like SmokePing's DNS probe, including dig's TCP retry when an answer is truncated. dig is in the Docker image.
 - **Together or spread:** all targets start at the beginning of each round, or each target gets its own fixed random moment in the round (like SmokePing's `offset = random`), so not everything is sent at once. Set it for all targets and override it per target.
 - **DNS problems don't look like outages:** when the A/AAAA lookup of a hostname target fails (the record is gone, or the DNS server times out or fails), PingScope keeps measuring the **last known address for 24 hours**. The target stays up as long as it answers, with a purple **DNS** badge and an explanation on the graph, and a **DNS alert** is sent. After 24 hours without a working lookup the target is shown as **down** (with a down alert). The last known address is kept in the database, so a restart during a DNS problem doesn't matter. A target whose IPv6 was removed on purpose: set it to *IPv4 only*.
@@ -301,6 +301,8 @@ Everything about what and how PingScope measures is set in **Admin → Settings*
 | Setting | Default | Range | What it does |
 |---|---|---|---|
 | Keep per-round data | 14 days | 2–365 | Full-resolution data. Older data is kept as hourly summaries forever. |
+| Optimize the database | on | | `PRAGMA optimize` at start and every 6 hours, so SQLite keeps choosing fast ways to run queries. |
+| Compact the database automatically | off | | `VACUUM` weekly or monthly at night (03:00–05:00), only when at least 20% of the file is free space and there is enough disk space. SQLite reuses free space anyway, so this is optional. *Settings → Status → Compact now* does it right away. |
 
 **Traceroutes (mtr)**
 

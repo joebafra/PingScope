@@ -2,6 +2,17 @@
 
 All notable changes to PingScope, newest first. Versions are numbered 0.010, 0.011, 0.012 and so on. A release is a Git tag (`v0.011`) and a Docker image tag (`joebafra/pingscope:0.011`); `latest` always follows the `main` branch. The commit after the date is the one shown next to the version in the dashboard footer and under *Admin → Settings → Status*.
 
+## 0.031 — 2026-12-10
+
+### Added
+
+- **DNS over QUIC (DoQ)** as a DNS protocol, next to UDP, TCP, DoT and DoH: port 853, with the server name on the certificate (always checked). One QUIC connection per target per round, every query on its own stream (RFC 9250), so the time is that of the query itself; a query without an answer doesn't close the connection. Uses the `aioquic` package, which is now part of the Docker image and `requirements.txt`; without it DoQ targets are skipped with a warning. *Settings → Status* shows whether DoQ is available.
+- **Database maintenance** in *Settings → Storage*: *Optimize the database* (`PRAGMA optimize` at start and every 6 hours, on by default) and *Compact the database automatically* (`VACUUM` weekly or monthly at night, off by default, only when at least 20% of the file is free space and there is enough disk space). *Settings → Status* shows the database size and its free space, with a **Compact now** button.
+
+### Changed
+
+- The time estimate of a DNS round over TCP, DoT, DoH or DoQ now includes a server that doesn't answer at all (used for the "rounds may overlap" warning and for spreading targets over the round).
+
 ## 0.030 — 2026-12-09 · [ffa1a7d](https://github.com/joebafra/PingScope/commit/ffa1a7d)
 
 ### Added

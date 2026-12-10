@@ -12,6 +12,17 @@ import time
 
 from .base import PartialFailure, Probe, register, spaced, to_result
 
+try:  # DNS over QUIC needs the aioquic package (in requirements.txt); the other protocols don't
+    from aioquic.asyncio import connect as quic_connect
+    from aioquic.asyncio.protocol import QuicConnectionProtocol
+    from aioquic.quic.configuration import QuicConfiguration
+    from aioquic.quic.events import ConnectionTerminated, StreamDataReceived, StreamReset
+    import logging
+    logging.getLogger("quic").setLevel(logging.CRITICAL)  # aioquic logs every failed handshake; the probe keeps the reason
+except ImportError:
+    quic_connect = None
+    QuicConnectionProtocol = object
+
 QTYPES = {"A": 1, "NS": 2, "CNAME": 5, "SOA": 6, "PTR": 12, "MX": 15, "TXT": 16, "AAAA": 28}
 
 
@@ -87,8 +98,8 @@ async def dig_once(address, family, port, qname, qtype, timeout_s, tries=1, tcp=
     return float(m.group(1)) if m else None
 
 
-PROTOCOLS = ("udp", "tcp", "dot", "doh")
-DEFAULT_PORTS = {"udp": 53, "tcp": 53, "dot": 853, "doh": 443}
+PROTOCOLS = ("udp", "tcp", "dot", "doh", "doq")
+DEFAULT_PORTS = {"udp": 53, "tcp": 53, "dot": 853, "doh": 443, "doq": 853}
 
 
 def _why(e):
@@ -186,6 +197,114 @@ class Conn:
             raise ValueError("the answer is not a DNS message")
 
 
+class _DoqProtocol(QuicConnectionProtocol):
+    """DNS over QUIC (RFC 9250): every query on its own stream, as a 2-byte length and the message."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.waiting = {}  # stream id -> [future, received bytes]
+        self.closed_reason = None
+
+    def ask(self, packet):
+        sid = self._quic.get_next_available_stream_id()
+        fut = self._loop.create_future()
+        self.waiting[sid] = [fut, b""]
+        self._quic.send_stream_data(sid, len(packet).to_bytes(2, "big") + packet, end_stream=True)
+        self.transmit()
+        return fut
+
+    def quic_event_received(self, event):
+        if isinstance(event, StreamDataReceived) and event.stream_id in self.waiting:
+            w = self.waiting[event.stream_id]
+            w[1] += event.data
+            n = int.from_bytes(w[1][:2], "big") if len(w[1]) >= 2 else None
+            if n is not None and len(w[1]) >= 2 + n:
+                del self.waiting[event.stream_id]
+                if not w[0].done():
+                    w[0].set_result(w[1][2:2 + n])
+            return
+        if isinstance(event, StreamReset) and event.stream_id in self.waiting:
+            fut = self.waiting.pop(event.stream_id)[0]
+            if not fut.done():
+                fut.set_exception(ValueError("the server reset the query"))
+            return
+        if isinstance(event, ConnectionTerminated):
+            self.closed_reason = event.reason_phrase or f"connection closed (QUIC error {event.error_code})"
+            for fut, _ in self.waiting.values():
+                if not fut.done():
+                    fut.set_exception(ValueError(self.closed_reason))
+            self.waiting.clear()
+        super().quic_event_received(event)
+
+
+class QuicConn:
+    """One DoQ connection per series per round, like Conn for DoT/DoH. A query without an answer doesn't close it
+    (QUIC streams are independent); a closed connection is opened again for the next query."""
+
+    def __init__(self, address, port, tls_name, timeout_s):
+        self.address, self.port, self.tls_name, self.timeout_s = address, port, tls_name, timeout_s
+        self.cm = self.client = None
+        self.lock = asyncio.Lock()
+        self.error = None
+
+    async def _connect(self):
+        cfg = QuicConfiguration(is_client=True, alpn_protocols=["doq"], server_name=self.tls_name)
+        if os.environ.get("SSL_CERT_FILE"):  # like Python's ssl: an own CA bundle (the default is certifi's)
+            cfg.load_verify_locations(os.environ["SSL_CERT_FILE"])
+        made = []  # the protocol object, for the reason when the handshake fails (aioquic raises a bare ConnectionError)
+        self.cm = quic_connect(self.address, self.port, configuration=cfg,
+                               create_protocol=lambda *a, **kw: made.append(_DoqProtocol(*a, **kw)) or made[-1])
+        task = asyncio.ensure_future(self.cm.__aenter__())
+        done, _ = await asyncio.wait({task}, timeout=self.timeout_s)
+        if not done:
+            # No answer to the handshake. Close it ourselves and let aioquic finish (cancelling the handshake would
+            # leave futures with unretrieved errors behind).
+            if made:
+                made[-1].close()
+            try:
+                await asyncio.wait_for(task, 2)
+            except BaseException:
+                pass
+            self.cm = self.client = None
+            raise asyncio.TimeoutError()
+        try:
+            self.client = task.result()
+        except ConnectionError as e:
+            self.cm = self.client = None
+            reason = made[-1].closed_reason if made else None
+            raise ConnectionError(f"QUIC handshake failed: {reason}" if reason else "QUIC handshake failed") from e
+        except BaseException:
+            self.cm = self.client = None
+            raise
+
+    async def aclose(self):
+        if self.cm is not None:
+            try:
+                await asyncio.wait_for(self.cm.__aexit__(None, None, None), 2)
+            except Exception:
+                pass
+        self.cm = self.client = None
+
+    async def query(self, qname, qtype, tries=1):
+        for _ in range(max(1, tries)):
+            async with self.lock:
+                try:
+                    if self.client is None or self.client.closed_reason:
+                        await self.aclose()
+                        await self._connect()
+                    _, packet = build_query(qname, qtype)
+                    packet = b"\0\0" + packet[2:]  # DoQ: message ID 0 (RFC 9250)
+                    t0 = time.perf_counter()
+                    data = await asyncio.wait_for(self.client.ask(packet), self.timeout_s)
+                    if len(data) < 12 or not data[2] & 0x80:
+                        raise ValueError("the answer is not a DNS message")
+                    self.error = None
+                    return (time.perf_counter() - t0) * 1000
+                except (OSError, asyncio.TimeoutError, ValueError, ConnectionError) as e:
+                    self.error = _why(e)
+        return None
+
+
 def endpoint(t, address):
     """(tls_name, path, host_header, port) for a DoT/DoH target. DoH: the URL (default https://<host>/dns-query);
     DoT: the server name for the certificate (default: the target's host)."""
@@ -213,8 +332,8 @@ class DnsProbe(Probe):
 
     def client(self, series, s):
         """builtin (our own queries) or dig (like SmokePing): the target's choice, else Settings → DNS client.
-        DoT and DoH always use the built-in client."""
-        if self.proto(series) in ("dot", "doh"):
+        DoT, DoH and DoQ always use the built-in client."""
+        if self.proto(series) in ("dot", "doh", "doq"):
             return "builtin"
         return series.target.get("dns_client") or s.get("dns_client") or "builtin"
 
@@ -228,13 +347,19 @@ class DnsProbe(Probe):
         return bool(shutil.which("dig"))
 
     def duration(self, series, s):
-        connect = self.timeout_ms(series, s) if self.proto(series) != "udp" else 0  # opening the connection
-        return (self.count(series, s) * self.spacing_ms(series, s)
-                + self.timeout_ms(series, s) * self.tries(series, s) + connect) / 1000
+        n, spacing, timeout, tries = self.count(series, s), self.spacing_ms(series, s), self.timeout_ms(series, s), \
+            self.tries(series, s)
+        if self.proto(series) == "udp":
+            return (n * spacing + timeout * tries) / 1000
+        # TCP, DoT, DoH, DoQ: one connection, one query at a time. Worst case the server doesn't answer and every
+        # query waits for a connection attempt (DoQ: plus closing the attempt, about 0.7 s).
+        down = n * tries * (timeout + (700 if self.proto(series) == "doq" else 0))
+        return max(n * spacing + timeout * (tries + 1), down) / 1000
 
     async def run(self, series, s):
         no_dig = [x for x in series if x.address and self.client(x, s) == "dig"] if not self.dig_available() else []
-        skip = {x.key for x in no_dig}
+        no_quic = [x for x in series if x.address and self.proto(x) == "doq"] if quic_connect is None else []
+        skip = {x.key for x in no_dig + no_quic}
 
         async def measure(x):
             cnt = self.count(x, s)
@@ -246,6 +371,18 @@ class DnsProbe(Probe):
             proto = self.proto(x)
             timeout = self.timeout_ms(x, s) / 1000
             tries = self.tries(x, s)
+            if proto == "doq":
+                tls_name, _, _, port = endpoint(t, x.address)
+                qc = QuicConn(x.address, port, tls_name, timeout)
+                try:
+                    vals = await spaced(cnt, self.spacing_ms(x, s) / 1000, lambda: qc.query(qname, qtype, tries))
+                finally:
+                    await qc.aclose()
+                if qc.error and all(v is None for v in vals):
+                    self.errors[x.key] = qc.error
+                else:
+                    self.errors.pop(x.key, None)
+                return x.key, to_result(vals)
             if proto in ("dot", "doh") or (proto == "tcp" and self.client(x, s) == "builtin"):
                 tls_name, path, host_header, port = endpoint(t, x.address)
                 conn = Conn(proto, x.address, x.family, port, tls_name, path, host_header, timeout)
@@ -268,7 +405,10 @@ class DnsProbe(Probe):
             return x.key, to_result(vals)
 
         out = dict(await asyncio.gather(*[measure(x) for x in series if x.key not in skip]))
-        if no_dig:  # not measured: a gap instead of 100% loss
-            raise PartialFailure(out, f"dig is not installed (apt install bind9-dnsutils); {len(no_dig)} DNS series "
-                                      "set to use dig were not measured")
+        if no_dig or no_quic:  # not measured: a gap instead of 100% loss
+            why = ([f"dig is not installed (apt install bind9-dnsutils); {len(no_dig)} DNS series set to use dig were "
+                    "not measured"] if no_dig else []) + \
+                  ([f"DoQ needs the aioquic package (pip install aioquic); {len(no_quic)} DoQ series were not measured"]
+                   if no_quic else [])
+            raise PartialFailure(out, "; ".join(why))
         return out

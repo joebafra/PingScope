@@ -403,14 +403,14 @@ function everyOptions(sel, inheritText, value){
 // DNS protocol: the DoT server name or DoH URL field, and the default port
 function protoChanged(){
   const pr = tform.probe.value, proto = tform.dns_proto.value;
-  const enc = pr === 'dns' && (proto === 'dot' || proto === 'doh');
+  const enc = pr === 'dns' && ['dot', 'doh', 'doq'].includes(proto);
   $('#endpointField').classList.toggle('hidden', !enc);
   $('#endpointLabel').textContent = proto === 'doh' ? 'DoH URL' : 'Server name (certificate)';
   tform.dns_endpoint.placeholder = proto === 'doh' ? 'https://cloudflare-dns.com/dns-query' : 'dns.quad9.net';
   $('#endpointHelp').textContent = proto === 'doh'
     ? 'Empty: https://<host>/dns-query. The host above is the address PingScope connects to; the URL gives the name for the certificate and the path. The connection stays open during a round, so the time is that of the query itself.'
     : 'The name on the server\'s certificate, which is always checked. Empty: the host above. The connection stays open during a round, so the time is that of the query itself.';
-  if (pr === 'dns') tform.port.placeholder = {dot: 853, doh: 443}[proto] || 53;
+  if (pr === 'dns') tform.port.placeholder = {dot: 853, doh: 443, doq: 853}[proto] || 53;
 }
 tform.dns_proto.onchange = () => { protoChanged(); probeSummary(); };
 function probeChanged(){
@@ -439,7 +439,7 @@ function probeSummary(){
   const off = tform.start_offset.value || st.start_offset;
   const every = +tform.measure_every.value || A.groupMap.get(+tform.group_id.value)?.measure_every_effective || 1;
   $('#probeOptsSum').textContent = `· ${n}${pr === 'ping' ? ` × ${num('packet_size') || st.ping_size} bytes` : ` ${pr === 'dns' ? 'queries' : 'connects'}`}, ` +
-    `${num('spacing_ms') || st.probe_spacing_ms} ms apart, timeout ${num('timeout_ms') || st.timeout_ms} ms${pr === 'dns' && (+num('dns_tries') || st.dns_tries) > 1 ? ` × ${+num('dns_tries') || st.dns_tries} attempts` : ''}${pr === 'dns' && tform.dns_proto.value ? ` over ${{tcp: 'TCP', dot: 'DoT', doh: 'DoH'}[tform.dns_proto.value]}` : ''}${pr === 'dns' && !['dot', 'doh'].includes(tform.dns_proto.value) && (tform.dns_client.value || st.dns_client) === 'dig' ? ', with dig' : ''}, ${off === 'random' ? 'spread' : 'together'}, every ${everyLabel(every)}`;
+    `${num('spacing_ms') || st.probe_spacing_ms} ms apart, timeout ${num('timeout_ms') || st.timeout_ms} ms${pr === 'dns' && (+num('dns_tries') || st.dns_tries) > 1 ? ` × ${+num('dns_tries') || st.dns_tries} attempts` : ''}${pr === 'dns' && tform.dns_proto.value ? ` over ${{tcp: 'TCP', dot: 'DoT', doh: 'DoH', doq: 'DoQ'}[tform.dns_proto.value]}` : ''}${pr === 'dns' && !['dot', 'doh', 'doq'].includes(tform.dns_proto.value) && (tform.dns_client.value || st.dns_client) === 'dig' ? ', with dig' : ''}, ${off === 'random' ? 'spread' : 'together'}, every ${everyLabel(every)}`;
 }
 tform.probe.onchange = probeChanged;
 $('#probeOpts').addEventListener('input', probeSummary);
@@ -809,7 +809,9 @@ function viewSettings(){
       Last round: ${st.last_run ? `${fmtShort(st.last_run)} (${ago(st.last_run)}, took ${st.duration}s)` : 'not yet'} ·
       fping: ${st.fping_available ? 'installed' : '<b style="color:var(--bad)">missing</b>'} ·
       mtr: ${st.mtr_available ? 'installed' : '<b style="color:var(--bad)">missing</b>'} ·
+      DoQ: ${st.doq_available ? 'available' : '<span class="muted">not available (pip install aioquic)</span>'} ·
       dig: ${st.dig_available ? 'installed' : `<span class="muted">not installed${A.data.settings.dns_client === 'dig' ? ' — <b style="color:var(--bad)">needed for the DNS client setting</b>' : ' (only needed for the dig DNS client)'}</span>`}</p></div>
+    ${dbLine(st.db)}
     <div class="card pad" style="margin-bottom:16px" id="updCard"><h2>Updates</h2><p class="muted small" style="margin:6px 0 0">Checking…</p></div>
     <div class="card pad" style="margin-bottom:16px" id="httpsCard"><h2>HTTPS / SSL certificate</h2><p class="muted small" style="margin:6px 0 0">Checking…</p></div>
     <div id="swarn">${A.data.warnings.map(w => `<div class="warnbox">${esc(w)}</div>`).join('')}</div>
@@ -829,6 +831,7 @@ function viewSettings(){
           (x.help ? `<div class="help">${esc(x.help)}</div>` : '') + '</label>').join('') + '</div>').join('')}
     <div class="row"><button class="btn primary">Save settings</button></div></form></div>`;
   loadHttps(); loadUpdates();
+  $('#dbVacuum')?.addEventListener('click', compactDb);
   $('#sform').onsubmit = async e => {
     e.preventDefault();
     const body = {};
@@ -849,6 +852,28 @@ function viewSettings(){
       if (Object.keys(body).some(k => k.endsWith('_clear'))) viewSettings();  // a secret was removed
     } catch(err){ toast(err.message, true); }
   };
+}
+
+// Settings → Status: the database, with "Compact now" (VACUUM; Settings → Storage can do it at night)
+const mbytes = b => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(0, Math.round(b / 1e6)) + ' MB';
+function dbLine(db){
+  if (!db) return '';
+  const pct = db.size ? Math.round(db.free / db.size * 100) : 0;
+  return `<div class="card pad" style="margin:-8px 0 16px" id="dbCard"><p class="muted small" style="margin:0 0 8px">
+    Database: <b>${mbytes(db.size + db.wal)}</b>, of which ${mbytes(db.free)} free space (${pct}%) that SQLite reuses and compacting gives back ·
+    optimized ${db.last_optimize ? ago(db.last_optimize) : 'not yet'} · compacted ${db.last_vacuum ? ago(db.last_vacuum) : 'never'}</p>
+    <div class="row" style="align-items:center"><button class="btn sm" id="dbVacuum" ${db.vacuum_problem ? 'disabled' : ''}>Compact now</button>
+    <span class="muted small" id="dbMsg">${db.vacuum_problem ? esc(db.vacuum_problem) : 'Measuring pauses while it runs: a few minutes for a large database.'}</span></div></div>`;
+}
+async function compactDb(){
+  if (!confirm('Compact the database now? Measuring and this panel pause until it is done: a few minutes for a large database.')) return;
+  const btn = $('#dbVacuum'); btn.disabled = true; btn.textContent = 'Compacting…';
+  $('#dbMsg').textContent = 'Compacting… keep this page open.';
+  try {
+    const r = await api('api/admin/db/vacuum', {method: 'POST'});
+    toast(`Database compacted: ${mbytes(r.before)} → ${mbytes(r.after)}`);
+    await load(); viewSettings();
+  } catch(e){ toast(e.message, true); btn.disabled = false; btn.textContent = 'Compact now'; }
 }
 
 // Admin → Settings → Updates. The server's update service (deploy.sh) does the update; see updates.py.
