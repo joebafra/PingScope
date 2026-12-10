@@ -29,6 +29,8 @@ class Collector:
         self.warnings = []
         self._wake = asyncio.Event()
         self._purge = asyncio.Event()
+        self._housekeeping = None
+        self._pruned_hour = None
 
     def poke(self):
         """Run a round soon after a configuration change (new targets show up quickly)."""
@@ -78,6 +80,10 @@ class Collector:
                 await self.cycle(nxt)
             except Exception:
                 log.exception("Measurement round failed")
+            took = time.time() - nxt
+            if took >= interval:
+                log.warning("The round at %s took %.0f s, longer than the %d s interval, so %d round(s) after it were "
+                            "skipped", time.strftime("%H:%M", time.localtime(nxt)), took, interval, int(took // interval))
 
     async def plan_only(self):
         s = self.store.settings()
@@ -123,14 +129,26 @@ class Collector:
                 self._mail_task = asyncio.create_task(self.alerter.notify(ts, events, s))
         except Exception:
             log.exception("Checking alerts failed")
-        await asyncio.to_thread(self.store.rollup, ts, s["raw_retention_days"] * 86400)
+        if self._housekeeping is None or self._housekeeping.done():  # still busy: it catches up next round
+            self._housekeeping = asyncio.create_task(self.housekeeping(ts, s))
+        self.last_run = ts
+        self.last_duration = round(time.monotonic() - t0, 1)
+        log.info("Round %s: %d series in %.1fs", time.strftime("%H:%M", time.localtime(ts)), len(rows), self.last_duration)
+
+    async def housekeeping(self, ts, s):
+        """Hourly summaries, removing expired data and database maintenance. In the background, so the next round
+        never waits for it (on a slow disk it used to cost the first round of every hour)."""
+        try:
+            await asyncio.to_thread(self.store.rollup, ts, s["raw_retention_days"] * 86400)
+            if ts // 3600 != self._pruned_hour:
+                self._pruned_hour = ts // 3600
+                await asyncio.to_thread(self.store.prune_mtr, ts - s["mtr_retention_days"] * 86400)
+        except Exception:
+            log.exception("Summarizing or removing old data failed")
         try:
             await self.maintenance(ts, s)
         except Exception:
             log.exception("Database maintenance failed")
-        self.last_run = ts
-        self.last_duration = round(time.monotonic() - t0, 1)
-        log.info("Round %s: %d series in %.1fs", time.strftime("%H:%M", time.localtime(ts)), len(rows), self.last_duration)
 
     async def maintenance(self, ts, s):
         """Settings → Storage: PRAGMA optimize at start and every 6 hours; VACUUM at night (03:00–05:00) once a week or

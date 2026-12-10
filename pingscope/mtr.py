@@ -112,5 +112,3 @@ class MtrScheduler:
             task = asyncio.create_task(self._job(family, address, path, reason, s, loss))
             self.tasks.add(task)
             task.add_done_callback(self.tasks.discard)
-        if ts % 3600 < s["interval"]:
-            self.store.prune_mtr(ts - s["mtr_retention_days"] * 86400)

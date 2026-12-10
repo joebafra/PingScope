@@ -2,6 +2,13 @@
 
 All notable changes to PingScope, newest first. Versions are numbered 0.010, 0.011, 0.012 and so on. A release is a Git tag (`v0.011`) and a Docker image tag (`joebafra/pingscope:0.011`); `latest` always follows the `main` branch. The commit after the date is the one shown next to the version in the dashboard footer and under *Admin → Settings → Status*.
 
+## 0.033 — 2026-12-10
+
+### Fixed
+
+- **A gap in all graphs at the start of every hour.** The first round of each hour also made the hourly summaries and removed expired traceroutes. Removing traceroutes read the whole traceroute table (there was no index on time), and the next round waited for all of it. With a lot of mtr history this took longer than the time left in the round, so the round after it (HH:01) was skipped. Now this work runs in the background, separate from measuring, and traceroutes have an index on time, so removing expired ones is quick. The first start after the update creates that index once.
+- When a round takes longer than the interval and the next round is skipped, the log now says so.
+
 ## 0.032 — 2026-12-10 · [7cb1402](https://github.com/joebafra/PingScope/commit/7cb1402)
 
 ### Fixed
