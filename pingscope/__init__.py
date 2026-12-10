@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-__version__ = "0.031"  # also add a section to CHANGELOG.md for every new version (see CONTRIBUTING.md)
+__version__ = "0.032"  # also add a section to CHANGELOG.md for every new version (see CONTRIBUTING.md)
 
 
 def _commit():

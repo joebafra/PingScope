@@ -2,6 +2,12 @@
 
 All notable changes to PingScope, newest first. Versions are numbered 0.010, 0.011, 0.012 and so on. A release is a Git tag (`v0.011`) and a Docker image tag (`joebafra/pingscope:0.011`); `latest` always follows the `main` branch. The commit after the date is the one shown next to the version in the dashboard footer and under *Admin → Settings → Status*.
 
+## 0.032 — 2026-12-10
+
+### Fixed
+
+- **Deleting a target or group with a lot of history no longer blocks PingScope.** Its measurements used to be removed in one go while everything else waited, so the admin pages stayed blank (and measuring paused) until it was done. Now the target is gone right away and its rounds and hourly summaries are removed in the background in small steps of about 0.1 s each; this continues after a restart. *Settings → Status* shows when this is still going on. A new target never gets the id of a deleted target whose data is still being removed.
+
 ## 0.031 — 2026-12-10 · [e508184](https://github.com/joebafra/PingScope/commit/e508184)
 
 ### Added

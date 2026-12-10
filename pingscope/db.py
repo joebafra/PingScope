@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS alerts(
   emailed INTEGER NOT NULL DEFAULT 0, last_email INTEGER);
 CREATE INDEX IF NOT EXISTS alerts_open ON alerts(ended);
 CREATE INDEX IF NOT EXISTS alerts_started ON alerts(started);
+CREATE INDEX IF NOT EXISTS alerts_target ON alerts(target_id);
+CREATE TABLE IF NOT EXISTS purge(target_id INTEGER PRIMARY KEY, queued INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS dns_state(
   name TEXT NOT NULL, family INTEGER NOT NULL, address TEXT, problem TEXT, since REAL, PRIMARY KEY(name, family));
 CREATE TABLE IF NOT EXISTS telegram_contacts(
@@ -215,7 +217,8 @@ class Store:
         page = self._one("PRAGMA page_size")[0]
         size, free = self._one("PRAGMA page_count")[0] * page, self._one("PRAGMA freelist_count")[0] * page
         wal = os.path.getsize(self.path + "-wal") if os.path.exists(self.path + "-wal") else 0
-        return {"size": size, "free": free, "wal": wal, "last_optimize": _int_or_none(self.meta("last_optimize")),
+        return {"size": size, "free": free, "wal": wal, "purging": self.purge_pending(),
+                "last_optimize": _int_or_none(self.meta("last_optimize")),
                 "last_vacuum": _int_or_none(self.meta("last_vacuum")), "vacuum_problem": self.vacuum_problem(size)}
 
     def vacuum_problem(self, size):
@@ -444,7 +447,7 @@ class Store:
             f"SELECT id FROM targets WHERE group_id IN ({','.join('?' * len(ids))})", ids)]
         with self.lock, self.c:
             self.c.execute("DELETE FROM groups WHERE id=?", (gid,))
-            self._purge_series(tids)
+            self._queue_purge(tids)
         return len(tids)
 
     # ---- targets ---------------------------------------------------------------------
@@ -471,11 +474,15 @@ class Store:
             raise ValueError("Group not found")
         cols = ", ".join(TARGET_FIELDS)
         with self.lock, self.c:
-            cur = self.c.execute(
-                f"INSERT INTO targets(group_id, {cols}, sort, created) VALUES (?, {', '.join('?' * len(TARGET_FIELDS))}, ?, ?)",
-                (group_id, *[t.get(k) for k in TARGET_FIELDS], self._next_sort("targets", "group_id", group_id), int(time.time())),
+            # Not the id of a deleted target whose measurements are still being removed (purge_step).
+            tid = (self.c.execute("SELECT MAX(x) FROM (SELECT MAX(id) AS x FROM targets "
+                                  "UNION ALL SELECT MAX(target_id) FROM purge)").fetchone()[0] or 0) + 1
+            self.c.execute(
+                f"INSERT INTO targets(id, group_id, {cols}, sort, created) VALUES (?, ?, {', '.join('?' * len(TARGET_FIELDS))}, ?, ?)",
+                (tid, group_id, *[t.get(k) for k in TARGET_FIELDS], self._next_sort("targets", "group_id", group_id),
+                 int(time.time())),
             )
-            return cur.lastrowid
+            return tid
 
     def update_target(self, tid, t, group_id=None):
         old = self.target(tid)
@@ -508,15 +515,34 @@ class Store:
     def delete_targets(self, ids):
         with self.lock, self.c:
             self.c.executemany("DELETE FROM targets WHERE id=?", [(i,) for i in ids])
-            self._purge_series(ids)
+            self._queue_purge(ids)
 
-    def _purge_series(self, tids):
-        for tid in tids:
-            for fam in (4, 6):
-                k = f"{tid}-{fam}"
-                self.c.execute("DELETE FROM samples WHERE series=?", (k,))
-                self.c.execute("DELETE FROM hourly WHERE series=?", (k,))
-            self.c.execute("DELETE FROM alerts WHERE target_id=?", (tid,))
+    def _queue_purge(self, tids):
+        """The measurements of deleted targets are removed in the background, a little at a time (purge_step):
+        with months of data that takes a while, and doing it at once would hold up measuring and the admin pages."""
+        now = int(time.time())
+        self.c.executemany("INSERT OR IGNORE INTO purge VALUES (?,?)", [(int(t), now) for t in tids])
+        self.c.executemany("DELETE FROM alerts WHERE target_id=?", [(int(t),) for t in tids])
+
+    def purge_pending(self):
+        """Deleted targets whose measurements are still being removed."""
+        return self._one("SELECT COUNT(*) FROM purge")[0]
+
+    def purge_step(self, batch=1000):
+        """Remove up to `batch` measurements of one deleted target. Returns False when there is nothing left to do."""
+        with self.lock, self.c:
+            r = self.c.execute("SELECT target_id FROM purge ORDER BY queued, target_id LIMIT 1").fetchone()
+            if r is None:
+                return False
+            tid = r[0]
+            for table in ("samples", "hourly"):
+                for k in (f"{tid}-4", f"{tid}-6"):
+                    if self.c.execute(f"DELETE FROM {table} WHERE series=? AND ts IN "
+                                      f"(SELECT ts FROM {table} WHERE series=? ORDER BY ts LIMIT ?)",
+                                      (k, k, batch)).rowcount:
+                        return True
+            self.c.execute("DELETE FROM purge WHERE target_id=?", (tid,))
+            return True
 
     def reorder(self, kind, ids):
         table = {"group": "groups", "target": "targets"}[kind]
@@ -530,6 +556,7 @@ class Store:
             self.c.execute("DELETE FROM samples")
             self.c.execute("DELETE FROM hourly")
             self.c.execute("DELETE FROM alerts")
+            self.c.execute("DELETE FROM purge")
             self.c.execute("DELETE FROM meta WHERE k='rolled_until'")
 
     # ---- users & sessions -----------------------------------------------------------
@@ -731,8 +758,10 @@ class Store:
                 a[1] += r["lost"]
                 a[2].extend(unpack(r["rtts"]))
             with self.lock, self.c:
+                alive = {str(r[0]) for r in self.c.execute("SELECT id FROM targets")}  # skip deleted targets (purge)
                 self.c.executemany("INSERT OR REPLACE INTO hourly VALUES (?,?,?,?,?)",
-                                   [(k, h, a[0], a[1], pack(quantiles(a[2]))) for k, a in agg.items()])
+                                   [(k, h, a[0], a[1], pack(quantiles(a[2]))) for k, a in agg.items()
+                                    if k.split("-")[0] in alive])
                 self.c.execute("INSERT OR REPLACE INTO meta VALUES ('rolled_until', ?)", (str(h + 3600),))
         with self.lock, self.c:
             self.c.execute("DELETE FROM samples WHERE ts<?", (now - raw_retention_s,))

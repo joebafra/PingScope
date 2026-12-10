@@ -861,7 +861,8 @@ function dbLine(db){
   const pct = db.size ? Math.round(db.free / db.size * 100) : 0;
   return `<div class="card pad" style="margin:-8px 0 16px" id="dbCard"><p class="muted small" style="margin:0 0 8px">
     Database: <b>${mbytes(db.size + db.wal)}</b>, of which ${mbytes(db.free)} free space (${pct}%) that SQLite reuses and compacting gives back ·
-    optimized ${db.last_optimize ? ago(db.last_optimize) : 'not yet'} · compacted ${db.last_vacuum ? ago(db.last_vacuum) : 'never'}</p>
+    optimized ${db.last_optimize ? ago(db.last_optimize) : 'not yet'} · compacted ${db.last_vacuum ? ago(db.last_vacuum) : 'never'}${db.purging
+      ? ` · removing the measurements of ${db.purging} deleted target${db.purging === 1 ? '' : 's'} in the background` : ''}</p>
     <div class="row" style="align-items:center"><button class="btn sm" id="dbVacuum" ${db.vacuum_problem ? 'disabled' : ''}>Compact now</button>
     <span class="muted small" id="dbMsg">${db.vacuum_problem ? esc(db.vacuum_problem) : 'Measuring pauses while it runs: a few minutes for a large database.'}</span></div></div>`;
 }

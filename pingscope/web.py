@@ -49,9 +49,10 @@ async def lifespan(app):
         log.warning("No admin account yet. Open /admin and use setup code: %s", STATE["setup_code"])
         log.warning("(or run: python -m pingscope create-admin)")
         log.warning("=" * 64)
-    task = asyncio.create_task(collector.run())
+    tasks = [asyncio.create_task(collector.run()), asyncio.create_task(collector.purger())]
     yield
-    task.cancel()
+    for task in tasks:
+        task.cancel()
 
 
 app = FastAPI(title="PingScope", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)

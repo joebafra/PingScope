@@ -304,6 +304,8 @@ Everything about what and how PingScope measures is set in **Admin → Settings*
 | Optimize the database | on | | `PRAGMA optimize` at start and every 6 hours, so SQLite keeps choosing fast ways to run queries. |
 | Compact the database automatically | off | | `VACUUM` weekly or monthly at night (03:00–05:00), only when at least 20% of the file is free space and there is enough disk space. SQLite reuses free space anyway, so this is optional. *Settings → Status → Compact now* does it right away. |
 
+Deleting a target or group is instant; its measurements are removed in the background in small steps (shown under *Settings → Status*), so measuring and the admin pages don't wait for it.
+
 **Traceroutes (mtr)**
 
 | Setting | Default | Range | What it does |

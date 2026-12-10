@@ -28,10 +28,34 @@ class Collector:
         self.last_duration = None
         self.warnings = []
         self._wake = asyncio.Event()
+        self._purge = asyncio.Event()
 
     def poke(self):
         """Run a round soon after a configuration change (new targets show up quickly)."""
         self._wake.set()
+        self._purge.set()
+
+    async def purger(self):
+        """Remove the measurements of deleted targets in small steps, so measuring and the admin pages don't wait
+        for it. A step takes about 0.1 s and is followed by a pause at least as long."""
+        batch = 500
+        while True:
+            try:
+                t0 = time.monotonic()
+                busy = await asyncio.to_thread(self.store.purge_step, batch)
+                took = time.monotonic() - t0
+            except Exception:
+                log.exception("Removing measurements of deleted targets failed")
+                busy, took = False, 0
+            if busy:
+                batch = min(20000, batch * 2) if took < 0.05 else max(50, batch // 2) if took > 0.2 else batch
+                await asyncio.sleep(max(0.05, took))
+                continue
+            self._purge.clear()
+            try:
+                await asyncio.wait_for(self._purge.wait(), 300)
+            except asyncio.TimeoutError:
+                pass
 
     async def run(self):
         await self.mtr.init()
