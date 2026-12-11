@@ -207,14 +207,17 @@ def start_offset(series, s):
 
 
 def too_long(series, s):
-    """Warnings for targets whose own probe settings don't fit in the measurement interval."""
+    """Warnings for targets whose own probe settings don't fit in the measurement interval. Not the target's own
+    interval (measure every N rounds): the round it's measured in still waits for all of its probes."""
     out, seen = [], set()
     for x in series:
         p = PROBES.get(x.target["probe"])
         if p and x.target["id"] not in seen and p.duration(x, s) > s["interval"] * 0.9:
             seen.add(x.target["id"])
-            out.append(f"{x.target['name']}: probes per round × spacing ({p.duration(x, s):.0f}s) is too long for the "
-                       f"{s['interval']}s interval; rounds may overlap. Lower its probes or spacing.")
+            out.append(f"{x.target['name']}: its probes can take up to {p.duration(x, s):.0f}s per round (probes × "
+                       f"spacing, plus timeouts and attempts), more than fits in the {s['interval']}s interval. Every "
+                       "round waits for the probes in it, also of a target measured every few rounds, so the next "
+                       "round would be skipped. Lower its probes, spacing, timeout or attempts.")
     return out[:10]
 
 

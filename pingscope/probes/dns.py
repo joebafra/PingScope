@@ -116,6 +116,15 @@ def _why(e):
     return e.strerror if isinstance(e, OSError) and e.strerror else str(e) or e.__class__.__name__
 
 
+def _left(conn):
+    """How long the next attempt on this connection may wait: the timeout, or less near the deadline; None when the
+    target's time in this round is up (the query then counts as lost without being sent)."""
+    if conn.deadline is None:
+        return conn.timeout_s
+    left = conn.deadline - time.monotonic()
+    return None if left < 0.05 else min(conn.timeout_s, left)
+
+
 class Conn:
     """One connection to a DNS server over TCP, DoT (TLS) or DoH (HTTPS, HTTP/1.1), kept open during a round, like
     browsers and resolvers do: the response time is that of the query itself, not of the connection setup. A query
@@ -127,8 +136,9 @@ class Conn:
         self.reader = self.writer = None
         self.lock = asyncio.Lock()
         self.error = None  # why the last query failed
+        self.deadline = None  # time.monotonic() after which no attempts are made (see DnsProbe.budget)
 
-    async def _connect(self):
+    async def _connect(self, timeout_s):
         ctx = None
         if self.proto in ("dot", "doh"):
             ctx = ssl.create_default_context()  # the server's certificate is always checked
@@ -136,7 +146,7 @@ class Conn:
                 ctx.set_alpn_protocols(["http/1.1"])
         self.reader, self.writer = await asyncio.wait_for(asyncio.open_connection(
             self.address, self.port, ssl=ctx, server_hostname=self.tls_name if ctx else None,
-            family=socket.AF_INET if self.family == 4 else socket.AF_INET6), self.timeout_s)
+            family=socket.AF_INET if self.family == 4 else socket.AF_INET6), timeout_s)
 
     def close(self):
         if self.writer:
@@ -146,12 +156,16 @@ class Conn:
     async def query(self, qname, qtype, tries=1):
         for _ in range(max(1, tries)):
             async with self.lock:  # one query at a time on this connection
+                wait = _left(self)
+                if wait is None:
+                    return None
                 try:
                     if self.writer is None:
-                        await self._connect()
+                        await self._connect(wait)
+                        wait = _left(self) or 0.05
                     qid, packet = build_query(qname, qtype)
                     t0 = time.perf_counter()
-                    await asyncio.wait_for(self._exchange(qid, packet), self.timeout_s)
+                    await asyncio.wait_for(self._exchange(qid, packet), wait)
                     self.error = None
                     return (time.perf_counter() - t0) * 1000
                 except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ssl.SSLError, ValueError) as e:
@@ -246,8 +260,9 @@ class QuicConn:
         self.cm = self.client = None
         self.lock = asyncio.Lock()
         self.error = None
+        self.deadline = None  # as Conn.deadline
 
-    async def _connect(self):
+    async def _connect(self, timeout_s):
         cfg = QuicConfiguration(is_client=True, alpn_protocols=["doq"], server_name=self.tls_name)
         if os.environ.get("SSL_CERT_FILE"):  # like Python's ssl: an own CA bundle (the default is certifi's)
             cfg.load_verify_locations(os.environ["SSL_CERT_FILE"])
@@ -255,7 +270,7 @@ class QuicConn:
         self.cm = quic_connect(self.address, self.port, configuration=cfg,
                                create_protocol=lambda *a, **kw: made.append(_DoqProtocol(*a, **kw)) or made[-1])
         task = asyncio.ensure_future(self.cm.__aenter__())
-        done, _ = await asyncio.wait({task}, timeout=self.timeout_s)
+        done, _ = await asyncio.wait({task}, timeout=timeout_s)
         if not done:
             # No answer to the handshake. Close it ourselves and let aioquic finish (cancelling the handshake would
             # leave futures with unretrieved errors behind).
@@ -288,14 +303,18 @@ class QuicConn:
     async def query(self, qname, qtype, tries=1):
         for _ in range(max(1, tries)):
             async with self.lock:
+                wait = _left(self)
+                if wait is None:
+                    return None
                 try:
                     if self.client is None or self.client.closed_reason:
                         await self.aclose()
-                        await self._connect()
+                        await self._connect(wait)
+                        wait = _left(self) or 0.05
                     _, packet = build_query(qname, qtype)
                     packet = b"\0\0" + packet[2:]  # DoQ: message ID 0 (RFC 9250)
                     t0 = time.perf_counter()
-                    data = await asyncio.wait_for(self.client.ask(packet), self.timeout_s)
+                    data = await asyncio.wait_for(self.client.ask(packet), wait)
                     if len(data) < 12 or not data[2] & 0x80:
                         raise ValueError("the answer is not a DNS message")
                     self.error = None
@@ -351,10 +370,15 @@ class DnsProbe(Probe):
             self.tries(series, s)
         if self.proto(series) == "udp":
             return (n * spacing + timeout * tries) / 1000
-        # TCP, DoT, DoH, DoQ: one connection, one query at a time. Worst case the server doesn't answer and every
-        # query waits for a connection attempt (DoQ: plus closing the attempt, about 0.7 s).
-        down = n * tries * (timeout + (700 if self.proto(series) == "doq" else 0))
-        return max(n * spacing + timeout * (tries + 1), down) / 1000
+        return self.budget(series, s) + (1 if self.proto(series) == "doq" else 0)  # DoQ: closing a failed attempt
+
+    def budget(self, series, s):
+        """TCP, DoT, DoH, DoQ: seconds this series gets per round. Its queries take turns on one connection, so a
+        server that doesn't answer would make every later query wait for its own timeouts and attempts (minutes, and
+        the whole round waits for it). After this, queries not yet answered count as lost."""
+        n, spacing, timeout, tries = self.count(series, s), self.spacing_ms(series, s), self.timeout_ms(series, s), \
+            self.tries(series, s)
+        return (n * spacing + timeout * (tries + 1)) / 1000
 
     async def run(self, series, s):
         no_dig = [x for x in series if x.address and self.client(x, s) == "dig"] if not self.dig_available() else []
@@ -374,6 +398,7 @@ class DnsProbe(Probe):
             if proto == "doq":
                 tls_name, _, _, port = endpoint(t, x.address)
                 qc = QuicConn(x.address, port, tls_name, timeout)
+                qc.deadline = time.monotonic() + self.budget(x, s)
                 try:
                     vals = await spaced(cnt, self.spacing_ms(x, s) / 1000, lambda: qc.query(qname, qtype, tries))
                 finally:
@@ -386,6 +411,7 @@ class DnsProbe(Probe):
             if proto in ("dot", "doh") or (proto == "tcp" and self.client(x, s) == "builtin"):
                 tls_name, path, host_header, port = endpoint(t, x.address)
                 conn = Conn(proto, x.address, x.family, port, tls_name, path, host_header, timeout)
+                conn.deadline = time.monotonic() + self.budget(x, s)
                 try:
                     vals = await spaced(cnt, self.spacing_ms(x, s) / 1000, lambda: conn.query(qname, qtype, tries))
                 finally:

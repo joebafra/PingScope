@@ -2,6 +2,13 @@
 
 All notable changes to PingScope, newest first. Versions are numbered 0.010, 0.011, 0.012 and so on. A release is a Git tag (`v0.011`) and a Docker image tag (`joebafra/pingscope:0.011`); `latest` always follows the `main` branch. The commit after the date is the one shown next to the version in the dashboard footer and under *Admin → Settings → Status*.
 
+## 0.034 — 2026-12-11
+
+### Fixed
+
+- **A DNS server over TCP, DoT, DoH or DoQ that doesn't answer could hold up the whole round for minutes.** These queries take turns on one connection, so every query waited for the timeouts and attempts of the ones before it: with 10 queries, a 2 s timeout and 3 attempts that was almost 80 s, and the round (all targets) waited for it, also for a target measured every few rounds. Such a target now gets at most probes × spacing plus (attempts + 1) × timeout per round (18 s with those settings); queries not answered by then count as lost. The "too long for the interval" warning uses this, so it no longer shows up for normal DoQ/DoT/DoH settings.
+- The warning text said "probes per round × spacing" and "rounds may overlap". It now says what it counts (spacing plus timeouts and attempts) and what happens: every round waits for all probes in it, also those of a target measured every few rounds, so the next round would be skipped. That's also why it compares with the interval and not with the target's own "measure every" period.
+
 ## 0.033 — 2026-12-10 · [232103e](https://github.com/joebafra/PingScope/commit/232103e)
 
 ### Fixed

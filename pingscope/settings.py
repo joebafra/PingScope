@@ -214,8 +214,9 @@ def check(s):
                 s["dns_count"] * s["probe_spacing_ms"] + s["timeout_ms"] * s.get("dns_tries", 1))
     if worst > s["interval"] * 900:
         w.append(
-            f"Probes per round × spacing ({worst / 1000:.0f}s) is too long for the {s['interval']}s interval; "
-            "rounds may overlap. Lower the counts or spacing, or raise the interval."
+            f"Probes per round × spacing, plus the timeout ({worst / 1000:.0f}s), is more than fits in the "
+            f"{s['interval']}s interval, so rounds would be skipped. Lower the counts, spacing or timeout, or raise "
+            "the interval."
         )
     return w
 
